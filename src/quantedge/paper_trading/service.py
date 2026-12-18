@@ -1,15 +1,19 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from quantedge.paper_trading.lifecycle import (
     SignalLifecycle,
-    SignalNotFoundError,
+    SignalExpiredError,
 )
 from quantedge.paper_trading.models import (
     PaperTrade,
     SignalDecisionType,
 )
+
+
+IST = ZoneInfo("Asia/Kolkata")
 
 
 class SignalNotAcceptedError(Exception):
@@ -63,6 +67,12 @@ class PaperTradingService:
             )
 
         opened_at = opened_at.astimezone(timezone.utc)
+
+        if opened_at >= signal.expires_at:
+            raise SignalExpiredError("Cannot open a trade on an expired signal")
+
+        if opened_at.astimezone(IST).date() != signal.generated_at.astimezone(IST).date():
+            raise InvalidTradeOpeningTimeError("Signal belongs to a different IST date")
 
         if opened_at < decision.decided_at:
             raise InvalidTradeOpeningTimeError(

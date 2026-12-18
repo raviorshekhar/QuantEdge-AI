@@ -78,3 +78,16 @@ def test_config_is_immutable(valid_config):
 
     with pytest.raises(ValidationError):
         config.quantity = 100
+
+
+@pytest.mark.parametrize("bps", [
+    "-0.01", "10000", "10001", "NaN", "Infinity", "9999." + "9" * 40,
+])
+def test_slippage_must_preserve_positive_prices(valid_config, bps):
+    with pytest.raises(ValidationError):
+        BacktestConfig(**valid_config, slippage_bps=Decimal(bps))
+
+
+def test_slippage_below_limit(valid_config):
+    bps = Decimal("9999.99")
+    assert BacktestConfig(**valid_config, slippage_bps=bps).slippage_bps == bps

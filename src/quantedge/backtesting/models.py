@@ -1,7 +1,8 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
+from zoneinfo import ZoneInfo
 
 from pydantic import (
     BaseModel,
@@ -11,21 +12,83 @@ from pydantic import (
     model_validator,
 )
 
-from quantedge.paper_trading.models import SignalDirection
+from quantedge.backtesting.ledger import MissedEntryPolicy, SignalEvent, reconcile
+from quantedge.paper_trading.models import SignalDirection, TradeSignal
 
 
 class ExitReason(str, Enum):
     STOP_LOSS = "STOP_LOSS"
     TARGET = "TARGET"
+    SESSION_END = "SESSION_END"
     END_OF_DATA = "END_OF_DATA"
 
 
+IST = ZoneInfo("Asia/Kolkata")
+BAR_DURATION = timedelta(minutes=1)
+
+
+class BacktestSession(BaseModel):
+    """Explicit trading window for start-labelled one-minute candles.
+
+    At most one session is allowed per IST date. max_entries counts fills.
+    entry_cutoff is exclusive. Liquidate at the close of the bar ending
+    at square_off. The final bar is reserved for exits.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    start: datetime
+    entry_cutoff: datetime
+    square_off: datetime
+    max_entries: int | None = Field(default=None, ge=0, strict=True)
+
+    @field_validator("start", "entry_cutoff", "square_off")
+    @classmethod
+    def validate_boundary(cls, value: datetime) -> datetime:
+        if value.utcoffset() is None or value.second or value.microsecond:
+            raise ValueError("Expected a timezone-aware minute boundary")
+        return value.astimezone(timezone.utc)
+
+    @model_validator(mode="after")
+    def validate_session(self):
+        if self.start.astimezone(IST).date() != self.square_off.astimezone(IST).date():
+            raise ValueError("Session must fit within one IST date")
+        if not self.start < self.entry_cutoff <= self.square_off - BAR_DURATION:
+            raise ValueError("Entry cutoff must reserve the final bar for exits")
+        return self
+
+
+class SignalTiming(str, Enum):
+    """How to interpret TradeSignal.generated_at for opening-price fills.
+
+    NEXT_OPEN preserves the original strict comparison. A bar-labelled
+    decision cannot fill at the open of its own bar.
+    AVAILABLE_AT means the caller supplies the actual availability instant,
+    including any delay. A close-based signal must use at least the source
+    candle's close_time. Equality permits a fill at that next bar open.
+    """
+
+    NEXT_OPEN = "NEXT_OPEN"
+    AVAILABLE_AT = "AVAILABLE_AT"
+
+
 class BacktestConfig(BaseModel):
+    """Only unexpired signals from the same IST date may enter.
+
+    Without sessions, start_time and end_time bound candle labels inclusively,
+    positions may span dates, and intrabar exits retain the bar's label.
+    Scheduled runs require complete bars through square_off and report exits
+    at the bar close, when the full OHLC is observable.
+    """
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     instrument_id: str = Field(min_length=1)
     start_time: datetime
     end_time: datetime
+    signal_timing: SignalTiming = SignalTiming.NEXT_OPEN
+    missed_entry_policy: MissedEntryPolicy = MissedEntryPolicy.CANCEL
+    guard_previous_zero_volume: bool = False
+    sessions: tuple[BacktestSession, ...] | None = Field(default=None, min_length=1)
 
     initial_capital: Decimal = Field(gt=0)
     quantity: int = Field(gt=0)
@@ -37,8 +100,16 @@ class BacktestConfig(BaseModel):
     slippage_bps: Decimal = Field(
         default=Decimal("0"),
         ge=0,
-        le=Decimal("10000"),
+        lt=Decimal("10000"),
+        allow_inf_nan=False,
     )
+
+    @field_validator("slippage_bps")
+    @classmethod
+    def validate_sell_multiplier(cls, value: Decimal) -> Decimal:
+        if value / Decimal("10000") >= 1:
+            raise ValueError("Slippage would round the sell price to zero")
+        return value
 
     @field_validator("start_time", "end_time")
     @classmethod
@@ -52,6 +123,15 @@ class BacktestConfig(BaseModel):
     def validate_date_range(self):
         if self.end_time <= self.start_time:
             raise ValueError("end_time must be after start_time")
+
+        dates = set()
+        for session in self.sessions or ():
+            day = session.start.astimezone(IST).date()
+            if day in dates:
+                raise ValueError("Duplicate IST session date")
+            dates.add(day)
+            if session.start < self.start_time or session.square_off > self.end_time:
+                raise ValueError("Session outside backtest window")
 
         return self
 
@@ -105,12 +185,39 @@ class BacktestResult(BaseModel):
     final_capital: Decimal
 
     trades: tuple[BacktestTrade, ...]
+    zero_volume_closes: tuple[datetime, ...] = ()
+    zero_volume_exposure_closes: tuple[datetime, ...] = ()
+    missed_entry_policy: MissedEntryPolicy | None = None
+    guard_previous_zero_volume: bool | None = None
+    # None distinguishes historical results without execution evidence.
+    submitted_signals: tuple[TradeSignal, ...] | None = None
+    signal_events: tuple[SignalEvent, ...] = ()
+    signal_timing: SignalTiming | None = None
 
     total_gross_pnl: Decimal
     total_charges: Decimal
     total_net_pnl: Decimal
 
     max_drawdown_pct: Decimal
+
+    @model_validator(mode="after")
+    def reconcile_execution(self):
+        if self.submitted_signals is not None:
+            if self.signal_timing is None:
+                raise ValueError("Signal ledger requires timing semantics")
+            if any(s.instrument_id != self.instrument_id for s in self.submitted_signals):
+                raise ValueError("Ledger instrument does not match result")
+            reconcile(
+                self.submitted_signals, self.signal_events, self.trades,
+                self.signal_timing == SignalTiming.AVAILABLE_AT,
+            )
+        elif self.signal_events:
+            raise ValueError("Signal ledger requires submitted signals")
+        return self
+
+    @property
+    def terminal_events(self) -> tuple[SignalEvent, ...]:
+        return tuple(event for event in self.signal_events if event.terminal)
 
     @property
     def total_trades(self) -> int:

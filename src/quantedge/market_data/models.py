@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 
@@ -17,6 +17,7 @@ class CandleTimeframe(str, Enum):
 
 
 class MarketCandle(BaseModel):
+    """timestamp labels the inclusive bar open. Final OHLC is available at close."""
 
     model_config = ConfigDict(
         frozen=True,
@@ -36,6 +37,15 @@ class MarketCandle(BaseModel):
 
     volume: int | None = Field(default=None, ge=0)
     open_interest: int | None = Field(default=None, ge=0)
+
+    @property
+    def open_time(self) -> datetime:
+        return self.timestamp
+
+    @property
+    def close_time(self) -> datetime:
+        # ONE_MINUTE is currently the only supported timeframe.
+        return self.timestamp + timedelta(minutes=1)
 
     @field_validator("timestamp")
     @classmethod

@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -252,3 +252,27 @@ def test_original_signal_remains_unchanged_after_decision(
 
     assert retrieved_signal == original_signal
     assert retrieved_signal.signal_id == valid_signal.signal_id
+
+
+@pytest.mark.parametrize("next_day", [False, True])
+def test_paper_execution_rechecks_validity(signal_lifecycle, valid_signal, next_day):
+    from quantedge.paper_trading.service import (
+        InvalidTradeOpeningTimeError,
+        PaperTradingService,
+    )
+
+    candidate = valid_signal
+    if next_day:
+        candidate = valid_signal.model_copy(update={
+            "expires_at": valid_signal.expires_at + timedelta(days=1),
+        })
+    signal_lifecycle.register_signal(candidate)
+    signal_lifecycle.decide(
+        candidate.signal_id, SignalDecisionType.ACCEPT, candidate.generated_at,
+    )
+    service = PaperTradingService(signal_lifecycle)
+    error = InvalidTradeOpeningTimeError if next_day else SignalExpiredError
+    opened_at = candidate.generated_at + timedelta(days=1) if next_day else candidate.expires_at
+    with pytest.raises(error):
+        service.create_trade(candidate.signal_id, 1, 1, candidate.suggested_entry, opened_at)
+    assert service.get_trade_by_signal(candidate.signal_id) is None

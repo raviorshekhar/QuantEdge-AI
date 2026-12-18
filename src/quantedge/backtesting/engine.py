@@ -1,6 +1,9 @@
 
+from collections.abc import Mapping
+from datetime import datetime
 from decimal import Decimal
-from uuid import uuid4
+from json import dumps
+from uuid import NAMESPACE_URL, uuid5
 
 from quantedge.market_data.models import MarketCandle
 from quantedge.paper_trading.models import (
@@ -8,11 +11,15 @@ from quantedge.paper_trading.models import (
     TradeSignal,
 )
 
+from quantedge.backtesting.ledger import ExecutionLedger, SignalDisposition, SignalReason
 from quantedge.backtesting.models import (
+    BAR_DURATION,
+    IST,
     BacktestConfig,
     BacktestResult,
     BacktestTrade,
     ExitReason,
+    SignalTiming,
 )
 
 
@@ -23,6 +30,8 @@ class BacktestEngine:
         config: BacktestConfig,
         candles: list[MarketCandle],
         signals: list[TradeSignal],
+        *,
+        invalidations: Mapping[str, datetime] | None = None,
     ) -> BacktestResult:
 
         if not candles:
@@ -54,67 +63,118 @@ class BacktestEngine:
         if not candles:
             raise ValueError("No candles available in requested date range")
 
-        signals = sorted(signals, key=lambda item: item.generated_at)
+        sessions = {
+            session.start.astimezone(IST).date(): session
+            for session in config.sessions or ()
+        }
+        # Fail the run on incomplete scheduled data. Never simulate through
+        # an unobserved minute or substitute an earlier bar for square-off.
+        if sessions:
+            available = {bar.timestamp for bar in candles}
+            for session in sessions.values():
+                if session.square_off - BAR_DURATION not in available:
+                    raise ValueError(f"Missing square-off candle for {session.square_off}")
+
+                expected = session.start
+                while expected < session.square_off:
+                    if expected not in available:
+                        raise ValueError(f"Missing session candle at {expected}")
+                    expected += BAR_DURATION
+
+        # Keep input priority for simultaneous signals in legacy runs.
+        # Scheduled runs break ties by ID so input order cannot change fills.
+        signals = sorted(
+            signals,
+            key=lambda item: (item.generated_at, item.signal_id if sessions else ""),
+        )
+        allow_equal = config.signal_timing == SignalTiming.AVAILABLE_AT
 
         signal_ids = [signal.signal_id for signal in signals]
         if len(signal_ids) != len(set(signal_ids)):
             raise ValueError("Duplicate signal IDs detected")
 
-        signals = [
-            signal
-            for signal in signals
-            if config.start_time <= signal.generated_at <= config.end_time
-        ]
-
-        used_signals: set[str] = set()
+        ledger = ExecutionLedger(signals, config, sessions, invalidations or {})
+        previous = None
+        zero_volume_exposure_closes = []
+        zero_volume_closes = []
         trades: list[BacktestTrade] = []
 
         position = None
+        entries_by_date = {}
 
         for index, candle in enumerate(candles):
+
+            day = candle.open_time.astimezone(IST).date()
+            session = sessions.get(day)
+            if sessions:
+                if not session or not session.start <= candle.timestamp < session.square_off:
+                    continue
+                if candle.timestamp.second or candle.timestamp.microsecond:
+                    raise ValueError("Expected minute-aligned candle")
+
+            # Decide entry eligibility using only information available at open.
+            blocker = None
+            if (
+                session and session.max_entries is not None
+                and entries_by_date.get(day, 0) >= session.max_entries
+            ):
+                blocker = SignalReason.SESSION_LIMIT
+            elif position is not None:
+                blocker = SignalReason.POSITION_OPEN
+            elif index == len(candles) - 1:
+                blocker = SignalReason.FINAL_BAR
+            elif (
+                config.guard_previous_zero_volume
+                and previous is not None
+                and previous.close_time == candle.open_time
+                and previous.open_time.astimezone(IST).date() == day
+                and previous.volume == 0
+            ):
+                blocker = SignalReason.PREVIOUS_ZERO_VOLUME
+            previous = candle
+            eligible_signal = ledger.select(candle.open_time, allow_equal, blocker)
+
+            # Post-bar diagnostic only. Never gate this open on its eventual volume.
+            if candle.volume == 0:
+                zero_volume_closes.append(candle.close_time)
+                if position is not None:
+                    zero_volume_exposure_closes.append(candle.close_time)
 
             # Manage an existing position first.
             if position is not None:
                 exit_data = self._check_exit(position, candle, config)
 
+                exit_time = candle.close_time if session else candle.timestamp
+                if (
+                    session and exit_data is None
+                    and candle.close_time == session.square_off
+                ):
+                    exit_data = (
+                        self._apply_slippage(
+                            candle.close,
+                            position["signal"].direction,
+                            is_entry=False,
+                            slippage_bps=config.slippage_bps,
+                        ),
+                        ExitReason.SESSION_END,
+                    )
+
                 if exit_data is not None:
                     trade = self._close_trade(
                         position=position,
                         exit_price=exit_data[0],
-                        exit_time=candle.timestamp,
+                        exit_time=exit_time,
                         exit_reason=exit_data[1],
                         config=config,
                     )
                     trades.append(trade)
                     position = None
 
-                if position is not None:
-                    continue
-
-                # Do not re-enter on the same candle as an exit.
-                if trades and trades[-1].exit_time == candle.timestamp:
-                    continue
-
-            # Never enter on the final candle: no future bar exists
-            # to simulate the trade lifecycle.
-            if index == len(candles) - 1:
+                # Never re-enter on an exit candle.
                 continue
-
-            eligible_signal = next(
-                (
-                    signal
-                    for signal in signals
-                    if signal.signal_id not in used_signals
-                    and signal.generated_at < candle.timestamp
-                    and candle.timestamp <= signal.expires_at
-                ),
-                None,
-            )
 
             if eligible_signal is None:
                 continue
-
-            used_signals.add(eligible_signal.signal_id)
 
             entry_price = self._apply_slippage(
                 candle.open,
@@ -125,22 +185,29 @@ class BacktestEngine:
 
             # Reject entries where a gap makes the original
             # stop/target geometry invalid.
-            if eligible_signal.direction == SignalDirection.LONG:
-                if not (
-                    eligible_signal.suggested_stop_loss
-                    < entry_price
-                    < eligible_signal.suggested_target
-                ):
-                    continue
-            else:
-                if not (
-                    eligible_signal.suggested_target
-                    < entry_price
-                    < eligible_signal.suggested_stop_loss
-                ):
-                    continue
+            lower, upper = sorted((
+                eligible_signal.suggested_stop_loss, eligible_signal.suggested_target,
+            ))
+            if not lower < entry_price < upper:
+                ledger.record(
+                    eligible_signal, candle.open_time, SignalDisposition.REJECTED,
+                    SignalReason.INVALID_GAP, attempted_price=entry_price,
+                )
+                continue
 
+            trade_id = str(uuid5(NAMESPACE_URL, dumps([
+                "quantedge.backtest", eligible_signal.instrument_id, eligible_signal.signal_id,
+                candle.open_time.isoformat(),
+            ])))
+            ledger.record(
+                eligible_signal, candle.open_time, SignalDisposition.FILLED,
+                SignalReason.ENTRY_FILLED, attempted_price=entry_price, trade_id=trade_id,
+            )
+            if candle.volume == 0:
+                zero_volume_exposure_closes.append(candle.close_time)
+            entries_by_date[day] = entries_by_date.get(day, 0) + 1
             position = {
+                "trade_id": trade_id,
                 "signal": eligible_signal,
                 "entry_time": candle.timestamp,
                 "entry_price": entry_price,
@@ -155,7 +222,7 @@ class BacktestEngine:
                     self._close_trade(
                         position=position,
                         exit_price=exit_data[0],
-                        exit_time=candle.timestamp,
+                        exit_time=candle.close_time if session else candle.timestamp,
                         exit_reason=exit_data[1],
                         config=config,
                     )
@@ -183,7 +250,10 @@ class BacktestEngine:
                 )
             )
 
-        return self._build_result(config, trades)
+        return self._build_result(
+            config, trades, ledger.signals, ledger.finish(candles[-1].close_time),
+            tuple(zero_volume_closes), tuple(zero_volume_exposure_closes),
+        )
 
     @staticmethod
     def _apply_slippage(
@@ -286,7 +356,7 @@ class BacktestEngine:
         net_pnl = gross_pnl - charges
 
         return BacktestTrade(
-            trade_id=str(uuid4()),
+            trade_id=position["trade_id"],
             signal_id=signal.signal_id,
             instrument_id=signal.instrument_id,
             direction=signal.direction,
@@ -302,7 +372,9 @@ class BacktestEngine:
         )
 
     @staticmethod
-    def _build_result(config, trades):
+    def _build_result(
+        config, trades, signals, events, zero_volume_closes, zero_volume_exposure_closes,
+    ):
 
         total_gross = sum(
             (trade.gross_pnl for trade in trades),
@@ -335,6 +407,13 @@ class BacktestEngine:
             initial_capital=config.initial_capital,
             final_capital=config.initial_capital + total_net,
             trades=tuple(trades),
+            submitted_signals=signals,
+            signal_events=events,
+            signal_timing=config.signal_timing,
+            zero_volume_closes=zero_volume_closes,
+            zero_volume_exposure_closes=zero_volume_exposure_closes,
+            missed_entry_policy=config.missed_entry_policy,
+            guard_previous_zero_volume=config.guard_previous_zero_volume,
             total_gross_pnl=total_gross,
             total_charges=total_charges,
             total_net_pnl=total_net,
