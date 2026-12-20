@@ -253,3 +253,63 @@ def test_tampered_margin_evidence_and_fill_reference_fail():
     payload["trades"][0]["accounting"]["exit_reference"] += 1
     with pytest.raises(ValidationError):
         BacktestResult.model_validate(payload)
+
+
+@pytest.mark.parametrize("base,confirmation,fill", [(0, 2, 1), (9, 3, 0), (5, 3, 7)])
+def test_orb_replay_with_fixture_terms(base, confirmation, fill):
+    from quantedge.backtesting.orb_research import replay_orb
+
+    # Permutations of CSV rows exercise timing only. No historical inference.
+    rows = [base] * 15 + [confirmation, fill, confirmation, base]
+    bars = [BARS[n].model_copy(update={"timestamp": START + timedelta(minutes=i)})
+            for i, n in enumerate(rows)]
+    session = BacktestSession(start=START, entry_cutoff=bars[-1].open_time,
+                              square_off=bars[-1].close_time, max_entries=1)
+    terms = economics(geometry=RiskGeometry(
+        stop_basis="PLANNED_PRICE", target_basis="FILLED_R", reward_multiple=D(2),
+        target_rounding="DOWN" if base == 0 else "UP",
+    ))
+    margin = terms.sizing.margins[0].model_copy(update={"valid_until": session.square_off})
+    sizing = terms.sizing.model_copy(update={"margins": (margin,)})
+    settings = config(terms.model_copy(update={"sizing": sizing}),
+                      sessions=[session], end_time=session.square_off)
+    result = replay_orb(settings, bars)
+    assert result == replay_orb(settings, bars[::-1])
+    proposal, = result.submitted_signals
+    assert proposal.generated_at == bars[16].open_time
+    if fill == 7:
+        assert not result.trades
+        assert result.signal_events[-1].reason.value == "INVALID_GAP"
+    else:
+        trade, = result.trades
+        assert trade.entry_time == proposal.generated_at
+        assert trade.entry_price == bars[16].open != proposal.suggested_entry
+        risk = trade.accounting.risk
+        assert risk.effective_stop == proposal.suggested_stop_loss
+        assert risk.effective_reward_multiple == 2
+        assert risk.effective_target != proposal.suggested_target
+
+
+def test_orb_rejects_incompatible_policies():
+    from quantedge.backtesting.orb_research import replay_orb
+
+    with pytest.raises(ValueError, match="scheduled economics"):
+        replay_orb(config(None, quantity=1), BARS)
+    with pytest.raises(ValueError, match="execution policy"):
+        replay_orb(config(economics()), BARS)
+    with pytest.raises(ValueError, match="filled 2R"):
+        replay_orb(config(economics(), sessions=[SESSION.model_copy(update={"max_entries": 1})]),
+                   BARS)
+
+
+@pytest.mark.parametrize("policy", [
+    {"signal_timing": "NEXT_OPEN"},
+    {"missed_entry_policy": "RETRY"},
+    {"guard_previous_zero_volume": True},
+])
+def test_research_replay_refuses_timing_or_liquidity_overrides(policy):
+    from quantedge.backtesting.orb_research import replay_orb
+
+    session = SESSION.model_copy(update={"max_entries": 1})
+    with pytest.raises(ValueError, match="execution policy"):
+        replay_orb(config(economics(), sessions=[session], **policy), BARS)

@@ -73,3 +73,47 @@ full-suite tests passed. Legacy comparison repeated with the same 512 matching
 results. Reviewed the 24-file checkpoint including the prior untracked 4B.1
 and 4B.2 files. Authorized for normal push to origin/main. Dated external
 evidence remains required before interpreting results as realistic.
+
+## Phase 4B checkpoint and research-only ORB v1
+
+Pushed e4b00b006b01d366f9b0bcbecb46db42171140ca without force. The live
+origin/main hash matched and the tree was clean before ORB development.
+The following research change remains outside that checkpoint.
+
+The user approved one historical hypothesis after 4B. This narrows the
+[Phase 3 matrix](strategies/orb-phase3-research.md) for mechanical replay.
+No optimization, live activation, parameter superiority or profitability is implied.
+
+- [first_breakout](../src/quantedge/strategies/orb/research.py) requires explicit
+  aware start, exclusive cutoff and observation time. Freeze the high and low
+  of exactly 15 completed minutes. Use the first later completed minute closing
+  strictly outside, long above or short below. Return the original proposal
+  even on a later query. Never submit it as a fresh decision. Halt for review
+  on zero width or incomplete evidence. No rearming or retest.
+- Use confirmation close as intended entry for sizing and the planned gap
+  guard. Opposite range boundary is the fixed stop. Recompute the target at
+  twice actual filled risk. With a common tick grid and integer 2R there is
+  no fractional target tick to round. Fills round adversely.
+- [replay_orb](../src/quantedge/backtesting/orb_research.py) accepts a strict
+  BacktestConfig and candles. Require explicit economics, one fill per IST date,
+  scheduled liquidation, AVAILABLE_AT and CANCEL. Entry at the next open equal
+  to confirmation close time assumes optimistic zero processing delay.
+  Expiry at one elapsed minute is exclusive. A blocked open or invalid gap
+  ends the opportunity. Preserve zero-volume diagnostics at completion.
+  See [fixture replay](../tests/integration/test_backtest_economics.py).
+- 39 tests passed across the research unit and economics integration files.
+  Full suite passed 542 tests. Fixture sequences rearrange checked-in CSV
+  observations solely for boundary tests. No fabricated market series stored.
+- Local timing check reproduced the Phase 3 SHA-256 for the validated
+  NSE-FUT-NIFTY-20261229 Parquet. Group 6,240 rows by IST date. For every
+  prefix from 15 bars through the penultimate bar, compare first_breakout on
+  the prefix and entire date at that prefix close. All 5,985 pairs matched
+  over 17 dates. First observed open and last observed close served only
+  as test bounds. No session calendar, fill or P&L was inferred.
+
+**Next gate.** Reconcile verified dated contract, margin, cost, calendar and
+slippage inputs. Approve expiry selection, entry cutoff, square-off, sizing,
+reserve and capital constraints before financial replay. Obtain independent
+expiry cycles for holdout validation. Live use, market-data entitlements,
+manual acceptance timing and outage policy remain separate decisions under
+the [evidence plan](research/mvp-evidence.md). No Git authorization beyond 4B.
