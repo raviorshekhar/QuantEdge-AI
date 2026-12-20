@@ -1,11 +1,15 @@
 
 from collections.abc import Mapping
 from datetime import datetime
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 from json import dumps
 from uuid import NAMESPACE_URL, uuid5
 
+from quantedge.backtesting.accounting import (
+    InvalidGeometry, execution_price, plan_entry, risk_at_fill, settle,
+)
 from quantedge.market_data.models import MarketCandle
+from quantedge.risk.pricing import is_tick_aligned
 from quantedge.paper_trading.models import (
     SignalDirection,
     TradeSignal,
@@ -34,6 +38,15 @@ class BacktestEngine:
         invalidations: Mapping[str, datetime] | None = None,
     ) -> BacktestResult:
 
+        if config.economics is None:
+            return self._replay(config, candles, signals, invalidations)
+        with localcontext(Context(prec=64)):
+            return self._replay(config, candles, signals, invalidations)
+
+    def _replay(self, config, candles, signals, invalidations):
+        terms = config.economics
+        equity = config.initial_capital
+        daily_used = {}
         if not candles:
             raise ValueError("No candles supplied")
 
@@ -112,6 +125,13 @@ class BacktestEngine:
                 if candle.timestamp.second or candle.timestamp.microsecond:
                     raise ValueError("Expected minute-aligned candle")
 
+            if terms:
+                spec = terms.contracts.resolve(candle.open_time)
+                if not all(is_tick_aligned(price, spec.tick_size) for price in (
+                    candle.open, candle.high, candle.low, candle.close,
+                )):
+                    raise ValueError("Off-grid contract observation")
+
             # Decide entry eligibility using only information available at open.
             blocker = None
             if (
@@ -142,22 +162,14 @@ class BacktestEngine:
 
             # Manage an existing position first.
             if position is not None:
-                exit_data = self._check_exit(position, candle, config)
+                exit_data = self._check_exit(position, candle)
 
                 exit_time = candle.close_time if session else candle.timestamp
                 if (
                     session and exit_data is None
                     and candle.close_time == session.square_off
                 ):
-                    exit_data = (
-                        self._apply_slippage(
-                            candle.close,
-                            position["signal"].direction,
-                            is_entry=False,
-                            slippage_bps=config.slippage_bps,
-                        ),
-                        ExitReason.SESSION_END,
-                    )
+                    exit_data = (candle.close, ExitReason.SESSION_END)
 
                 if exit_data is not None:
                     trade = self._close_trade(
@@ -168,6 +180,7 @@ class BacktestEngine:
                         config=config,
                     )
                     trades.append(trade)
+                    equity += trade.net_pnl
                     position = None
 
                 # Never re-enter on an exit candle.
@@ -176,12 +189,25 @@ class BacktestEngine:
             if eligible_signal is None:
                 continue
 
-            entry_price = self._apply_slippage(
-                candle.open,
-                eligible_signal.direction,
-                is_entry=True,
-                slippage_bps=config.slippage_bps,
-            )
+            decision = risk = None
+            if terms:
+                cap = terms.daily_planned_risk_cap
+                remaining = None if cap is None else cap - daily_used.get(day, Decimal(0))
+                decision, plan = plan_entry(
+                    terms, eligible_signal, candle.open_time, equity, config.slippage_bps, remaining,
+                )
+                if decision.reason:
+                    ledger.record(eligible_signal, candle.open_time, SignalDisposition.REJECTED,
+                                  SignalReason(decision.reason), sizing_rejection=decision)
+                    continue
+                entry_price = execution_price(
+                    candle.open, eligible_signal.direction, True, config.slippage_bps, spec.tick_size,
+                )
+            else:
+                entry_price = self._apply_slippage(
+                    candle.open, eligible_signal.direction, is_entry=True,
+                    slippage_bps=config.slippage_bps,
+                )
 
             # Reject entries where a gap makes the original
             # stop/target geometry invalid.
@@ -194,6 +220,20 @@ class BacktestEngine:
                     SignalReason.INVALID_GAP, attempted_price=entry_price,
                 )
                 continue
+
+            if terms:
+                try:
+                    risk = risk_at_fill(terms, plan, candle.open_time, entry_price, config.slippage_bps)
+                except InvalidGeometry:
+                    ledger.record(
+                        eligible_signal, candle.open_time, SignalDisposition.REJECTED,
+                        SignalReason.INVALID_ROUNDED_GEOMETRY, attempted_price=entry_price,
+                    )
+                    continue
+                daily_used[day] = (
+                    daily_used.get(day, Decimal(0)) + decision.quantity * decision.risk_per_unit
+                    + decision.estimated_costs
+                )
 
             trade_id = str(uuid5(NAMESPACE_URL, dumps([
                 "quantedge.backtest", eligible_signal.instrument_id, eligible_signal.signal_id,
@@ -208,6 +248,11 @@ class BacktestEngine:
             entries_by_date[day] = entries_by_date.get(day, 0) + 1
             position = {
                 "trade_id": trade_id,
+                "decision": decision,
+                "risk": risk,
+                "entry_reference": candle.open,
+                "stop": risk.effective_stop if risk else eligible_signal.suggested_stop_loss,
+                "target": risk.effective_target if risk else eligible_signal.suggested_target,
                 "signal": eligible_signal,
                 "entry_time": candle.timestamp,
                 "entry_price": entry_price,
@@ -215,7 +260,7 @@ class BacktestEngine:
 
             # Check the entry candle too. Stop loss takes priority
             # if both stop and target are touched in the same candle.
-            exit_data = self._check_exit(position, candle, config)
+            exit_data = self._check_exit(position, candle)
 
             if exit_data is not None:
                 trades.append(
@@ -227,23 +272,17 @@ class BacktestEngine:
                         config=config,
                     )
                 )
+                equity += trades[-1].net_pnl
                 position = None
 
         # Close any remaining position at the final candle close.
         if position is not None:
             final_candle = candles[-1]
 
-            exit_price = self._apply_slippage(
-                final_candle.close,
-                position["signal"].direction,
-                is_entry=False,
-                slippage_bps=config.slippage_bps,
-            )
-
             trades.append(
                 self._close_trade(
                     position=position,
-                    exit_price=exit_price,
+                    exit_price=final_candle.close,
                     exit_time=final_candle.timestamp,
                     exit_reason=ExitReason.END_OF_DATA,
                     config=config,
@@ -280,56 +319,22 @@ class BacktestEngine:
 
         return price * multiplier
 
-    def _check_exit(self, position, candle, config):
+    def _check_exit(self, position, candle):
         signal = position["signal"]
         direction = signal.direction
 
+        stop, target = position["stop"], position["target"]
         if direction == SignalDirection.LONG:
-            stop_hit = candle.low <= signal.suggested_stop_loss
-            target_hit = candle.high >= signal.suggested_target
-
-            if stop_hit:
-                raw_price = (
-                    candle.open
-                    if candle.open <= signal.suggested_stop_loss
-                    else signal.suggested_stop_loss
-                )
-                reason = ExitReason.STOP_LOSS
-
-            elif target_hit:
-                raw_price = signal.suggested_target
-                reason = ExitReason.TARGET
-
-            else:
-                return None
-
+            if candle.low <= stop:
+                return min(candle.open, stop), ExitReason.STOP_LOSS
+            if candle.high >= target:
+                return target, ExitReason.TARGET
         else:
-            stop_hit = candle.high >= signal.suggested_stop_loss
-            target_hit = candle.low <= signal.suggested_target
-
-            if stop_hit:
-                raw_price = (
-                    candle.open
-                    if candle.open >= signal.suggested_stop_loss
-                    else signal.suggested_stop_loss
-                )
-                reason = ExitReason.STOP_LOSS
-
-            elif target_hit:
-                raw_price = signal.suggested_target
-                reason = ExitReason.TARGET
-
-            else:
-                return None
-
-        exit_price = self._apply_slippage(
-            raw_price,
-            direction,
-            is_entry=False,
-            slippage_bps=config.slippage_bps,
-        )
-
-        return exit_price, reason
+            if candle.high >= stop:
+                return max(candle.open, stop), ExitReason.STOP_LOSS
+            if candle.low <= target:
+                return target, ExitReason.TARGET
+        return None
 
     @staticmethod
     def _close_trade(
@@ -343,16 +348,23 @@ class BacktestEngine:
         signal = position["signal"]
         entry_price = position["entry_price"]
 
-        if signal.direction == SignalDirection.LONG:
-            gross_pnl = (
-                exit_price - entry_price
-            ) * config.quantity
+        accounting = None
+        if config.economics:
+            exit_price, accounting = settle(
+                config.economics, position["risk"], position["decision"],
+                position["entry_reference"], exit_price, exit_time, config.slippage_bps,
+            )
+            quantity = accounting.sizing.quantity
+            gross_pnl = accounting.gross(exit_price)
+            charges = accounting.charges
         else:
-            gross_pnl = (
-                entry_price - exit_price
-            ) * config.quantity
-
-        charges = config.brokerage_per_order * 2
+            exit_price = BacktestEngine._apply_slippage(
+                exit_price, signal.direction, False, config.slippage_bps,
+            )
+            quantity = config.quantity
+            change = exit_price - entry_price if signal.direction == SignalDirection.LONG else entry_price - exit_price
+            gross_pnl = change * quantity
+            charges = config.brokerage_per_order * 2
         net_pnl = gross_pnl - charges
 
         return BacktestTrade(
@@ -360,7 +372,8 @@ class BacktestEngine:
             signal_id=signal.signal_id,
             instrument_id=signal.instrument_id,
             direction=signal.direction,
-            quantity=config.quantity,
+            quantity=quantity,
+            accounting=accounting,
             entry_price=entry_price,
             exit_price=exit_price,
             entry_time=position["entry_time"],
@@ -407,6 +420,7 @@ class BacktestEngine:
             initial_capital=config.initial_capital,
             final_capital=config.initial_capital + total_net,
             trades=tuple(trades),
+            economics=config.economics,
             submitted_signals=signals,
             signal_events=events,
             signal_timing=config.signal_timing,

@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from quantedge.paper_trading.models import TradeSignal
+from quantedge.risk.sizing import SizingDecision
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -45,6 +46,12 @@ class SignalReason(StrEnum):
     POSITION_OPEN = "POSITION_OPEN"
     FINAL_BAR = "FINAL_BAR"
     CONFLICT = "CONFLICT"
+    INVALID_QUANTITY = "INVALID_QUANTITY"
+    INSUFFICIENT_MARGIN = "INSUFFICIENT_MARGIN"
+    INSUFFICIENT_CAPITAL = "INSUFFICIENT_CAPITAL"
+    RISK_BUDGET_EXCEEDED = "RISK_BUDGET_EXCEEDED"
+    DAILY_RISK_LIMIT = "DAILY_RISK_LIMIT"
+    INVALID_ROUNDED_GEOMETRY = "INVALID_ROUNDED_GEOMETRY"
     INVALID_GAP = "INVALID_GAP"
     ENTRY_FILLED = "ENTRY_FILLED"
     END_OF_DATA = "END_OF_DATA"
@@ -66,7 +73,12 @@ REASONS = {
         *ENTRY_BLOCKERS, SignalReason.ENTRY_CUTOFF, SignalReason.SESSION_LIMIT,
     },
     SignalDisposition.FILLED: {SignalReason.ENTRY_FILLED},
-    SignalDisposition.REJECTED: {SignalReason.INVALID_GAP},
+    SignalDisposition.REJECTED: {
+        SignalReason.INVALID_GAP, SignalReason.INVALID_QUANTITY,
+        SignalReason.INSUFFICIENT_MARGIN, SignalReason.INSUFFICIENT_CAPITAL,
+        SignalReason.RISK_BUDGET_EXCEEDED, SignalReason.DAILY_RISK_LIMIT,
+        SignalReason.INVALID_ROUNDED_GEOMETRY,
+    },
     SignalDisposition.EXPIRED: {SignalReason.EXPIRED},
     SignalDisposition.UNRESOLVED: {SignalReason.END_OF_DATA},
 }
@@ -80,16 +92,27 @@ class SignalEvent(BaseModel):
     disposition: SignalDisposition
     reason: SignalReason
     trade_id: str | None = None
+    sizing_rejection: SizingDecision | None = None
     attempted_price: Decimal | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def validate_detail(self):
         executed = self.disposition == SignalDisposition.FILLED
-        attempted = executed or self.disposition == SignalDisposition.REJECTED
+        attempted = executed or self.reason in (
+            SignalReason.INVALID_GAP, SignalReason.INVALID_ROUNDED_GEOMETRY,
+        )
         if executed != (self.trade_id is not None):
             raise ValueError("Only fills must have a trade ID")
         if attempted != (self.attempted_price is not None):
             raise ValueError("Only attempted entries must have a price")
+        if self.disposition == SignalDisposition.REJECTED and not attempted:
+            if (
+                self.sizing_rejection is None or self.sizing_rejection.reason != self.reason
+                or self.sizing_rejection.at != self.at
+            ):
+                raise ValueError("Missing or mismatched sizing rejection")
+        elif self.sizing_rejection is not None:
+            raise ValueError("Unexpected sizing rejection")
         if self.reason not in REASONS[self.disposition]:
             raise ValueError("Inconsistent disposition and reason")
         return self

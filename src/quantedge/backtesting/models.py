@@ -12,6 +12,8 @@ from pydantic import (
     model_validator,
 )
 
+from quantedge.backtesting.accounting import Economics, TradeAccounting, reconcile_account
+from quantedge.risk.calculations import difference, ratio
 from quantedge.backtesting.ledger import MissedEntryPolicy, SignalEvent, reconcile
 from quantedge.paper_trading.models import SignalDirection, TradeSignal
 
@@ -91,7 +93,8 @@ class BacktestConfig(BaseModel):
     sessions: tuple[BacktestSession, ...] | None = Field(default=None, min_length=1)
 
     initial_capital: Decimal = Field(gt=0)
-    quantity: int = Field(gt=0)
+    quantity: int | None = Field(default=None, gt=0)
+    economics: Economics | None = None
 
     brokerage_per_order: Decimal = Field(
         default=Decimal("0"),
@@ -123,6 +126,22 @@ class BacktestConfig(BaseModel):
     def validate_date_range(self):
         if self.end_time <= self.start_time:
             raise ValueError("end_time must be after start_time")
+
+        if self.economics is None:
+            if self.quantity is None:
+                raise ValueError("Legacy simulation requires quantity")
+        else:
+            if not self.sessions:
+                raise ValueError("Economic simulation requires complete scheduled sessions")
+            if self.quantity is not None or self.brokerage_per_order:
+                raise ValueError("Use only the supplied sizing policy and cost schedule")
+            if "slippage_bps" not in self.model_fields_set:
+                raise ValueError("Supply explicit slippage for economic simulation")
+            if self.instrument_id != self.economics.contracts.instrument.instrument_id:
+                raise ValueError("Economic contract differs from backtest instrument")
+            for session in self.sessions:
+                self.economics.contracts.resolve(session.start)
+                self.economics.costs.resolve(session.start)
 
         dates = set()
         for session in self.sessions or ():
@@ -157,6 +176,21 @@ class BacktestTrade(BaseModel):
     net_pnl: Decimal
 
     exit_reason: ExitReason
+    accounting: TradeAccounting | None = None
+
+    @property
+    def realized_gross_r(self) -> Decimal | None:
+        return self.accounting.realized_r(self.gross_pnl) if self.accounting else None
+
+    @property
+    def realized_net_r(self) -> Decimal | None:
+        return self.accounting.realized_r(self.net_pnl) if self.accounting else None
+
+    @property
+    def realized_planned_basis_r(self) -> Decimal | None:
+        if self.accounting is None:
+            return None
+        return ratio(self.net_pnl, self.accounting.risk.plan.price_risk_amount)
 
     @field_validator("entry_time", "exit_time")
     @classmethod
@@ -171,7 +205,13 @@ class BacktestTrade(BaseModel):
         if self.exit_time < self.entry_time:
             raise ValueError("Exit cannot occur before entry")
 
-        if self.net_pnl != self.gross_pnl - self.charges:
+        if self.accounting is not None:
+            self.accounting.validate_trade(self)
+            expected_net = difference(self.gross_pnl, self.charges)
+        else:
+            expected_net = self.gross_pnl - self.charges
+
+        if self.net_pnl != expected_net:
             raise ValueError("Net P&L must equal gross P&L minus charges")
 
         return self
@@ -185,6 +225,7 @@ class BacktestResult(BaseModel):
     final_capital: Decimal
 
     trades: tuple[BacktestTrade, ...]
+    economics: Economics | None = None
     zero_volume_closes: tuple[datetime, ...] = ()
     zero_volume_exposure_closes: tuple[datetime, ...] = ()
     missed_entry_policy: MissedEntryPolicy | None = None
@@ -202,6 +243,10 @@ class BacktestResult(BaseModel):
 
     @model_validator(mode="after")
     def reconcile_execution(self):
+        if self.economics is not None:
+            reconcile_account(self)
+        elif any(trade.accounting is not None for trade in self.trades):
+            raise ValueError("Missing economic configuration")
         if self.submitted_signals is not None:
             if self.signal_timing is None:
                 raise ValueError("Signal ledger requires timing semantics")
