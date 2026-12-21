@@ -313,3 +313,42 @@ def test_research_replay_refuses_timing_or_liquidity_overrides(policy):
     session = SESSION.model_copy(update={"max_entries": 1})
     with pytest.raises(ValueError, match="execution policy"):
         replay_orb(config(economics(), sessions=[session], **policy), BARS)
+
+
+@pytest.mark.parametrize("short", [False, True])
+@pytest.mark.parametrize("distance", [D("0"), D("0.25")])
+def test_slippage_cannot_restore_setup_invalid_at_raw_open(short, distance):
+    # Place the stop at the recorded open or one tick through it.
+    raw = BARS[1].open
+    stop = raw - distance if short else raw + distance
+    intended = stop - 5 if short else stop + 5
+    proposed = signal(short).model_copy(update={
+        "suggested_entry": intended, "suggested_stop_loss": stop,
+    })
+    result = run(economics(), proposed, slippage_bps=D("1"))
+    event, = result.terminal_events
+    assert event.reason == "INVALID_GAP"
+    assert not result.trades and result.total_charges == 0
+    assert result.initial_capital == result.final_capital
+
+
+@pytest.mark.parametrize("key", ["entry_reference", "exit_reference"])
+def test_replay_rejects_off_grid_reference_even_when_rounding_masks_it(key):
+    result = run(economics(), signal(), slippage_bps=D("1"))
+    payload = result.model_dump()
+    payload["trades"][0]["accounting"][key] += D("0.01")
+    with pytest.raises(ValidationError, match="Execution and charge details"):
+        BacktestResult.model_validate(payload)
+
+
+def test_realized_drawdown_reconciled_independently_of_decimal_context():
+    result = run(economics(), signal(short=True), initial_capital=D("9997"))
+    assert result.max_drawdown_pct > 0
+    with localcontext() as ctx:
+        ctx.prec = 3
+        assert BacktestResult.model_validate_json(result.model_dump_json()) == result
+    for invalid in (D("-5"), D("0"), D("100")):
+        payload = result.model_dump()
+        payload["max_drawdown_pct"] = invalid
+        with pytest.raises(ValidationError, match="drawdown"):
+            BacktestResult.model_validate(payload)

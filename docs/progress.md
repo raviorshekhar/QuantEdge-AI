@@ -117,3 +117,37 @@ reserve and capital constraints before financial replay. Obtain independent
 expiry cycles for holdout validation. Live use, market-data entitlements,
 manual acceptance timing and outage policy remain separate decisions under
 the [evidence plan](research/mvp-evidence.md). No Git authorization beyond 4B.
+
+## 2026-12-21 · Accepted ORB and offline infrastructure review
+
+ORB acceptance passed 542 tests, 5,985 prefix checks and 512 legacy comparisons.
+Five files pushed without force at 709aae40860e32b6fbf4af92ee45ea43d0d60502.
+Verified live origin/main and zero divergence before starting new work.
+
+Incremental suites passed 546 with the journal, 557 with the feed adapter,
+565 with orchestration, 566 with loopback HTTP and 570 after wire and recovery
+checks. The final legacy comparison against 709aae4 matched all 512 results.
+The sandbox denied the local bind. The full suite ran with loopback permission.
+No skipped tests, supplied credentials, live connections or financial claims.
+The browser presentation and real provider transport remain unverified.
+
+[Operator guide, architecture, references and readiness decisions](paper-mvp.md).
+[Separate evidence acquisition checklist](research/evidence-checklist.md).
+The paper changes remain uncommitted. Next steps are a review of the offline
+workflow, official schema validation and a decision on manual acceptance
+latency. Keep activation disabled and protect recorded files outside Git.
+
+## 2026-12-21 · Offline readiness acceptance
+
+[Consolidated report and decision gates](readiness.md). Reviewed all 15
+starting files on main at 709aae4. Six independent reviews completed.
+Fixed the clock, gap, quarantine, fee-reference, expiry, history provenance,
+authentication error and dashboard defects. Independent QA and security
+rechecks passed. Chrome desktop and compact views verified with synthetic
+screenshots. Both full-session simulations reconciled through restart.
+Official schema validated with synthetic frames only. Baseline 570 tests,
+final 622 tests passed. No trading defaults or authenticated access added.
+
+Offline checkpoint accepted for normal push. The [public evidence register](research/evidence-checklist.md)
+records archive timeouts and missing inputs. Manual execution, read-only
+connectivity and supervised live activation remain separate approval gates.

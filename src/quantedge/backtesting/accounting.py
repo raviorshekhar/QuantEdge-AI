@@ -1,7 +1,7 @@
 """Opt-in single-contract economics. Sizing never receives the entry bar."""
 
 from datetime import datetime
-from decimal import Decimal, localcontext
+from decimal import Context, Decimal, localcontext
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
@@ -11,7 +11,7 @@ from quantedge.instruments.specifications import ContractSchedule, IST
 from quantedge.paper_trading.models import SignalDirection, TradeSignal
 from quantedge.risk.calculations import _exact_context, ratio, relative_level
 from quantedge.risk.models import PlannedRisk, RiskGeometry, StopBasis, TradeRiskSnapshot
-from quantedge.risk.pricing import TickRounding, round_to_tick, validate_price_geometry
+from quantedge.risk.pricing import TickRounding, is_tick_aligned, round_to_tick, validate_price_geometry
 from quantedge.risk.sizing import SizingDecision, SizingPolicy, size_position
 
 
@@ -34,6 +34,12 @@ class Economics(BaseModel):
 
 def side_for(direction: SignalDirection, entry: bool) -> Literal["BUY", "SELL"]:
     return "BUY" if (direction == SignalDirection.LONG) == entry else "SELL"
+
+
+def entry_within_levels(signal: TradeSignal, reference: Decimal, fill: Decimal) -> bool:
+    """Adverse slippage must never restore a setup already invalid at the open."""
+    low, high = sorted((signal.suggested_stop_loss, signal.suggested_target))
+    return low < reference < high and low < fill < high
 
 
 def execution_price(reference, direction, entry, bps, tick):
@@ -177,7 +183,8 @@ class TradeAccounting(BaseModel):
         spec = plan.specification
         with localcontext(_exact_context()):
             if (
-                self.sizing.reason or self.sizing.quantity != trade.quantity
+                not entry_within_levels(plan.signal, self.entry_reference, trade.entry_price)
+                or self.sizing.reason or self.sizing.quantity != trade.quantity
                 or self.sizing.at != trade.entry_time or self.sizing.estimated_costs != plan.estimated_stop_costs
                 or self.risk.estimated_loss_at_stop is None
                 or self.risk.filled_at != trade.entry_time or self.risk.actual_entry != trade.entry_price
@@ -191,7 +198,8 @@ class TradeAccounting(BaseModel):
                 (False, self.exit_reference, trade.exit_price, trade.exit_time, self.exit_costs),
             ):
                 if (
-                    costs.at != at or costs.period.currency != spec.currency
+                    not is_tick_aligned(reference, spec.tick_size)
+                    or costs.at != at or costs.period.currency != spec.currency
                     or costs.side != side_for(trade.direction, entry)
                     or costs.turnover != price * self.exposure_units
                     or execution_price(reference, trade.direction, entry,
@@ -217,11 +225,27 @@ def settle(terms, risk, decision, entry_reference, exit_reference, at, bps):
         )
 
 
+def realized_drawdown(initial_capital: Decimal, trades) -> Decimal:
+    """Maximum peak-to-trough loss in percent on the closed-trade equity curve."""
+    equity = peak = initial_capital
+    worst = Decimal(0)
+    for trade in trades:
+        equity += trade.net_pnl
+        peak = max(peak, equity)
+        if peak > 0:
+            worst = max(worst, (peak - equity) / peak * Decimal(100))
+    return worst
+
+
 def reconcile_account(result):
     """Rebuild pre-entry decisions and both legs from the retained economic evidence."""
     terms = result.economics
     if terms.contracts.instrument.instrument_id != result.instrument_id or result.submitted_signals is None:
         raise ValueError("Missing or mismatched economic evidence")
+    # Match the scheduled engine's reporting precision, including repeating ratios.
+    with localcontext(Context(prec=64)):
+        if result.max_drawdown_pct != realized_drawdown(result.initial_capital, result.trades):
+            raise ValueError("Realized drawdown does not reconcile")
     signals = {s.signal_id: s for s in result.submitted_signals}
     equity = result.initial_capital
     used = {}

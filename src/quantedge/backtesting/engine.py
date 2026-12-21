@@ -6,7 +6,8 @@ from json import dumps
 from uuid import NAMESPACE_URL, uuid5
 
 from quantedge.backtesting.accounting import (
-    InvalidGeometry, execution_price, plan_entry, risk_at_fill, settle,
+    InvalidGeometry, entry_within_levels, execution_price, plan_entry, realized_drawdown,
+    risk_at_fill, settle,
 )
 from quantedge.market_data.models import MarketCandle
 from quantedge.risk.pricing import is_tick_aligned
@@ -211,10 +212,9 @@ class BacktestEngine:
 
             # Reject entries where a gap makes the original
             # stop/target geometry invalid.
-            lower, upper = sorted((
-                eligible_signal.suggested_stop_loss, eligible_signal.suggested_target,
-            ))
-            if not lower < entry_price < upper:
+            # Legacy runs retain their original fill-only geometry check.
+            reference = candle.open if terms else entry_price
+            if not entry_within_levels(eligible_signal, reference, entry_price):
                 ledger.record(
                     eligible_signal, candle.open_time, SignalDisposition.REJECTED,
                     SignalReason.INVALID_GAP, attempted_price=entry_price,
@@ -319,7 +319,8 @@ class BacktestEngine:
 
         return price * multiplier
 
-    def _check_exit(self, position, candle):
+    @staticmethod
+    def check_exit(position, candle):
         signal = position["signal"]
         direction = signal.direction
 
@@ -337,7 +338,7 @@ class BacktestEngine:
         return None
 
     @staticmethod
-    def _close_trade(
+    def close_trade(
         position,
         exit_price: Decimal,
         exit_time,
@@ -384,6 +385,10 @@ class BacktestEngine:
             exit_reason=exit_reason,
         )
 
+    # Keep the existing backtest hooks while sharing execution with offline paper replay.
+    _check_exit = check_exit
+    _close_trade = close_trade
+
     @staticmethod
     def _build_result(
         config, trades, signals, events, zero_volume_closes, zero_volume_exposure_closes,
@@ -399,21 +404,7 @@ class BacktestEngine:
         )
         total_net = total_gross - total_charges
 
-        equity = config.initial_capital
-        peak_equity = equity
-        max_drawdown = Decimal("0")
-
-        for trade in trades:
-            equity += trade.net_pnl
-            peak_equity = max(peak_equity, equity)
-
-            if peak_equity > 0:
-                drawdown = (
-                    (peak_equity - equity)
-                    / peak_equity
-                    * Decimal("100")
-                )
-                max_drawdown = max(max_drawdown, drawdown)
+        max_drawdown = realized_drawdown(config.initial_capital, trades)
 
         return BacktestResult(
             instrument_id=config.instrument_id,

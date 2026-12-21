@@ -1,7 +1,7 @@
 """Historical adapter for the approved ORB experiment only."""
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 
 from quantedge.backtesting.engine import BacktestEngine
 from quantedge.backtesting.ledger import MissedEntryPolicy
@@ -11,7 +11,7 @@ from quantedge.risk.models import StopBasis, TargetBasis
 from quantedge.strategies.orb.research import REWARD, first_breakout
 
 
-def replay_orb(config: BacktestConfig, candles: list[MarketCandle]) -> BacktestResult:
+def validate_orb_config(config: BacktestConfig) -> None:
     """Require explicit financial evidence and the approved timing and risk policy."""
     if not config.sessions or config.economics is None:
         raise ValueError("ORB research requires scheduled economics")
@@ -27,6 +27,12 @@ def replay_orb(config: BacktestConfig, candles: list[MarketCandle]) -> BacktestR
             or geometry.reward_multiple != REWARD):
         raise ValueError("Require opposite-boundary stop and filled 2R target")
 
+
+def replay_orb(
+    config: BacktestConfig, candles: list[MarketCandle], *,
+    invalidations: dict[str, datetime] | None = None,
+) -> BacktestResult:
+    validate_orb_config(config)
     by_date: dict[date, list[MarketCandle]] = defaultdict(list)
     for bar in candles:
         by_date[bar.open_time.astimezone(IST).date()].append(bar)
@@ -40,4 +46,4 @@ def replay_orb(config: BacktestConfig, candles: list[MarketCandle]) -> BacktestR
         )
         if signal is not None:
             signals.append(signal)
-    return BacktestEngine().run(config, candles, signals)
+    return BacktestEngine().run(config, candles, signals, invalidations=invalidations)

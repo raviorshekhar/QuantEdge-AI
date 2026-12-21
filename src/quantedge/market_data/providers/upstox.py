@@ -20,6 +20,15 @@ class UpstoxAPIError(RuntimeError):
     """Raised when an Upstox API request fails."""
 
 
+def _count(value):
+    if value is None:
+        return None
+    amount = Decimal(str(value))
+    if not amount.is_finite() or amount < 0 or amount != amount.to_integral_value():
+        raise ValueError("Expected nonnegative integral count")
+    return int(amount)
+
+
 def map_upstox_candles(
     response: dict[str, Any],
     instrument_id: str,
@@ -68,10 +77,8 @@ def map_upstox_candles(
             low_price = Decimal(str(raw[3]))
             close_price = Decimal(str(raw[4]))
 
-            volume = int(raw[5]) if raw[5] is not None else None
-            open_interest = (
-                int(raw[6]) if raw[6] is not None else None
-            )
+            volume = _count(raw[5])
+            open_interest = _count(raw[6])
 
             candle = MarketCandle(
                 instrument_id=instrument_id,
