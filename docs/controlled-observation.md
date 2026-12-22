@@ -1,7 +1,7 @@
 # Interactive Workspace V1 and supervised observation runbook
 
-22 December 2026 IST. Approved scope is offline only. No active connection,
-account lookup, real order or live paper decision is available here.
+22 December 2026 IST. Authenticated testing requires separate approval. The CLI defaults to offline
+plan verification. The observation process cannot make paper decisions or route orders.
 
 ## Local startup
 
@@ -45,50 +45,138 @@ contract terms or completeness against an exchange calendar. Data is excluded fr
 The [legacy monitor](paper-mvp.md) uses --sample for the chart fixture or
 --journal for a compatible existing replay. Neither supports decisions.
 
-## Offline transport rehearsal
+## Before requesting connectivity
 
-From the Git root run the focused fixtures. For the two probes use the
-[isolated schema instructions](provider-verification.md) and point BINDINGS
-to the directory containing MarketDataFeed_pb2.py and PROTO_DEPS to its
-isolated dependencies. Neither generated code nor vendor data belongs in Git.
+1. Complete section A of the [approval packet](approval-packet.md). Paper
+   economics, longer historical research and execution-grade quotes are separate.
+2. Follow the [locked installation and three offline probes](observation-dependencies.md).
+   Use a trusted private macOS arm64 terminal, Python 3.12, local time sync and
+   owner-only directories. Never forward the HTTP port or share the launcher.
+3. Prepare the reviewed JSON file outside Git at
+   `$HOME/.quantedge/observation-plan.json`. Protect it with mode 0600. Keep
+   both dated gzip files outside Git. The following is a field template only.
+   Replace every placeholder, using JSON numbers and booleans where indicated.
+   Never include credentials. The complete contract field definitions and
+   dual-master attestation are in section A.
 
-```sh
-.venv/bin/python -m pytest -q tests/market_data/test_transport.py tests/market_data/test_observation.py
-PYTHONPATH="src:${BINDINGS:?}:${PROTO_DEPS:?}" .venv/bin/python -B scripts/verify_depth_schema.py
-PYTHONPATH="src:$BINDINGS:$PROTO_DEPS" .venv/bin/python -B scripts/verify_observation.py
+```json
+{
+  "contract": {
+    "as_of": "<YYYY-MM-DD>", "expiry": "<YYYY-MM-DD>",
+    "key": "<full approved NSE_FO key>", "symbol": "<exact symbol>",
+    "upstox_path": "<absolute gzip path>", "upstox_sha256": "<lowercase digest>",
+    "nse_path": "<absolute gzip path>", "nse_sha256": "<lowercase digest>",
+    "nse_reviewed": false, "lot": "<integer>",
+    "provider_units_per_rupee": "<integer>", "tick_rupees": "<decimal string>"
+  },
+  "session_start": "<YYYY-MM-DDTHH:MM:00+05:30>",
+  "session_end": "<YYYY-MM-DDTHH:MM:00+05:30>",
+  "begin": "<approved IST timestamp with +05:30>",
+  "end": "<exclusive IST stop with +05:30>",
+  "token_expiry": "<attested offset-aware expiry>",
+  "orb_cutoff": null,
+  "host": "<approved exact WebSocket hostname>",
+  "timeout_seconds": "<positive number>",
+  "clock_tolerance_ms": "<positive number>",
+  "max_bytes": "<positive integer>",
+  "retries": "<nonnegative integer>",
+  "retry_seconds": "<positive number>",
+  "history": false
+}
 ```
 
-RestrictedTransport reuses ReplayTransport for single-use grant checks and
-sanitized failures. Its injected callbacks are trusted fixtures, not a security
-sandbox. The observer emits counts, stream health, timing and reasons only.
-OBSERVING means that a D5 update arrived. UNKNOWN is the only exchange freshness
-result. No callbacks reach the strategy, journal or paper engine. The timeout
-is required from the caller. A blocked iterator needs transport-level deadlines.
-The path and query allowlist are assumptions to validate before real use.
+Set nse_reviewed true only after actual sign-off. A null orb_cutoff disables
+signals while retaining opening levels. To display research observations set
+an approved same-session IST minute cutoff strictly after the first possible
+confirmation. The shared timeout bounds I/O, envelope and update silence and
+labels old trades. It is not a quote-age threshold. The clock tolerance limits
+wall versus monotonic elapsed drift. Verify absolute clock accuracy separately.
+The byte cap covers individual binary payloads and each REST body. Review the
+WebSocket host with Upstox before approval. Documentation examples are invalid.
 
-## Controlled test checklist — separate approval required
+4. Run **offline** validation. Read the printed contract and plan SHA-256.
+   Compare to the independently reviewed record. This command neither requests
+   a credential nor connects. Keep the approved digest separate from the file.
 
-- [ ] Record owner, approved date, session, duration, one verified NIFTY futures
-  key, exact feed host, stop authority and permitted evidence retention. Resolve
-  the observation items in the [approval packet](approval-packet.md).
-- [ ] Independently review the still-missing concrete network adapters and
-  isolated dependency hashes. Restrict egress to the [V3 grant](https://upstox.com/developer/api-documentation/get-market-data-feed-authorize-v3/)
-  and approved TLS WebSocket. Require certificate and hostname checks, bounded
-  reads, message limits, no redirects, no payload or URL logs and no order access.
-  No real connection command exists in this build.
-- [ ] Only after written authorization use an operator-provided short-lived
-  credential in an isolated process. Do not put secrets in arguments, logs or Git.
-  Check clock offset and expiry. Use one grant and one binary full subscription.
-- [ ] Verify [V3](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/)
-  segment status NORMAL_OPEN, no conflicting status overlays, one matching initial
-  snapshot, then full_d5 updates. Check instrument identity, ordering, duplicate
-  suppression and heartbeat behavior. Keep receipt and envelope ages separate.
-  Without independently timestamped book evidence, never declare a quote fresh.
-- [ ] Stop on schema, clock, entitlement or mapping mismatch, timeout, conflicting
-  depth, disconnect, authorization failure or end of window. No silent retry.
-  A separately approved reconnect needs a new grant, subscription and handshake.
-  Test outage paths offline first. Historical reconciliation needs its own
-  authorized endpoint and independent comparison of every completed minute.
-- [ ] Close and revoke access. Retain permitted sanitized counts, reasons and
-  timings only. Confirm zero journal mutations and zero paper or broker actions.
-  Record failures and require a separate review before any further activation.
+```sh
+cd /Users/ravishekhar/Projects/QuantEdge-AI/QuantEdge-AI
+unset PYTHONHOME
+export PYTHONNOUSERSITE=1 PYTHONPATH="src:$HOME/.quantedge/schema-v1"
+PY="$HOME/.quantedge/observer-v1/bin/python"
+PLAN="$HOME/.quantedge/observation-plan.json"
+"$PY" -B -m quantedge.api.observe --plan "$PLAN"
+```
+
+## Controlled session — only after written authorization
+
+- [ ] Confirm build, contract, host, credential expiry, time sync, subscription
+  and data-use rights. Authorize the exact plan digest. Changes require a new
+  review. A digest binds file contents, it cannot verify the approver.
+- [ ] Use the operator's [Analytics Token](https://upstox.com/developer/api-documentation/analytics-token/)
+  from Developer Apps. Verify it is read-only. Do not replace a token in use.
+  No token introspection or account endpoint is called. The program cannot
+  independently attest token scope. Keep all credentials out of chat, shell
+  arguments, environment, screenshots and Git.
+- [ ] In the same terminal, during the approved window only, run the following.
+  Replace the placeholder with the previously approved digest. Type OBSERVE
+  when prompted and enter the token at the hidden prompt.
+
+```sh
+"$PY" -B -m quantedge.api.observe --plan "$PLAN" --connect-approved '<approved SHA-256>'
+```
+
+- [ ] Open the printed private file URL locally, then select the workspace
+  link. Verify Observation only, Execution disabled, one exact contract and
+  normal market status. Check five-level mode, available quantities, receipt,
+  envelope and last-trade timing against the authorized provider display.
+  Confirm no decision controls. Do not capture private market screenshots.
+- [ ] Observe clock drift, duplicate handling, update and trade age, heartbeat
+  silence and price withdrawal on disconnect. The browser polls every second.
+  The backend withholds depth and signals on stale or uncertain status.
+  Stop on wrong identity, ambiguous market status, mismatched book, gaps,
+  clock anomalies or auth failure. A reconnect requires a fresh one-use grant
+  and status/snapshot handshake. It consumes the approved retry budget only
+  on disconnect or stale stream. Never retry by broadening host or mode.
+- [ ] Stop with Ctrl+C and close the browser tab. The isolated process also
+  ends at the earlier wall or monotonic window limit or drift breach. Check
+  process termination independently. DNS and OS scheduling can delay cleanup.
+  Review credential revocation with its owner. Retain only preapproved sanitized
+  test results. No journal or raw feed is written. Report the first failed gate
+  before any repeat run.
+
+## Transport and interpretation
+
+The [grant](https://upstox.com/developer/api-documentation/get-market-data-feed-authorize-v3/)
+uses one fixed HTTPS GET. The signed single-use WSS URI must match the reviewed
+host and exact path/query pattern. No redirects, proxies, automatic credential
+renewal or additional subscriptions. The [Sans-I/O parser](https://websockets.readthedocs.io/en/stable/reference/sansio/client.html)
+handles binary frames and protocol ping/pong with local TLS ownership.
+Unsupported text, fragmentation or schema changes fail closed. Disconnected
+transport and malformed-message failures can require operator diagnosis.
+The browser receives selected data fields only. Execution eligibility is always false.
+
+Provider [full D5](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/)
+I1 timestamps are interpreted as minute opens, subject to genuine feed validation.
+Only intervals completed by envelope time are projected. No prices are carried
+forward into invented candles. Missing intervals are not drawn as empty bars.
+Stream-only charts may be partial. The research engine requires a complete
+prefix from session open. Signals are retrospective close-confirmed research
+annotations, never actionable recommendations.
+
+If explicitly enabled, the [intraday GET](https://upstox.com/developer/api-documentation/v3/get-intra-day-candle-data/)
+uses the identical key and one-minute interval. It runs once on the first
+accepted update per elapsed session minute, including a late start. It shares
+the worker with the socket so slow requests may cause staleness. Only bars
+closed by request start count. Missing REST evidence suppresses ORB until
+reconciled, revisions halt processing. No calls occur beyond the test window
+to retrieve a final bar. An outage or missing last update may leave it absent.
+
+## Synthetic browser evidence
+
+Headless Chrome with a private loopback fixture verified changing prices,
+five levels, observation-only labels, navigation and stale withdrawal.
+These screenshots use synthetic prices and quantities only.
+
+[Desktop](verification/observation/observing.png) ·
+[Mobile](verification/observation/mobile-observing.png) ·
+[Stale](verification/observation/observation-stale.png)

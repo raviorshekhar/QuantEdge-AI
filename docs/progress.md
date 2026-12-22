@@ -190,3 +190,29 @@ update and duplicate passed through the restricted fixture and observer.
 Both environments passed pip check. No authenticated access. See the
 [runbook](controlled-observation.md) and [approval packet](approval-packet.md)
 for remaining network, evidence and policy gates.
+
+### Controlled observation · 22 December 2026 IST
+
+The 11-file preparation checkpoint passed 686 tests and was pushed without
+force as 120b266. Independent review fixed resynchronization after a repeated
+market status. The subsequent network adapter, CLI, private workspace,
+dated contract verification, optional intraday reconciliation and isolation
+locks remain separate for review. No authenticated request occurred.
+
+762 tests passed. All three synthetic protocol probes passed in the isolated
+runtime. Chrome passed desktop and mobile observation, stale withdrawal,
+synthetic demo and historical replay. See [operator commands and screenshots](controlled-observation.md),
+[dependencies](observation-dependencies.md) and [approval gates](approval-packet.md).
+The remaining observation gates are dated evidence, attested NSE match,
+entitlement, verified host, time synchronization, approved numerical limits,
+scoped test plan and separate authorization. Genuine quote timing is unknown.
+No live execution or order routing is permitted.
+
+### Observation workspace acceptance · 22 December 2026 IST
+
+The independent review identified a race between a clock change during TLS
+setup and the dashboard's stop check. Network operations now recheck the
+window, cancellation, elapsed time and drift before sending. Revocation
+during TLS prevents sending the bearer. 142 targeted tests and all 764
+regressions passed, as did the three isolated protocol probes. No authenticated
+connection was attempted. Genuine testing requires a separate approved plan.

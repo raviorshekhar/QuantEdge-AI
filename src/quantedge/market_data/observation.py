@@ -1,4 +1,4 @@
-"""Offline V3 session diagnostics. No executable data leaves the observer."""
+"""Read-only V3 session diagnostics with indicative market data."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from quantedge.instruments.provider_mapping import InstrumentProviderMapping
 from quantedge.market_data.depth import decode_depth, subscription
+from quantedge.market_data.projection import MarketView, project_market
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +17,7 @@ class Observation:
     envelope_at: datetime | None = None
     updates: int = 0
     freshness: str = "UNKNOWN"
+    market: MarketView | None = None
 
 
 def _utc(value: datetime):
@@ -29,7 +31,7 @@ class Observer:
 
     The injected transport must enforce bounded reads during a silent interval.
     Health describes transport and stream ordering only. V3 currentTs is not
-    an exchange-side order-book timestamp. No quote, fill or signal is emitted.
+    an exchange-side order-book timestamp. No executable quote, fill or signal is emitted.
     """
 
     def __init__(self, *, mapping: InstrumentProviderMapping, start: datetime, end: datetime,
@@ -50,6 +52,7 @@ class Observer:
         self.clock, self.timeout, self.factory = clock, timeout, response_factory
         self._last = None
         self._signature = None
+        self._trade_at = None
 
     def _binary(self, raw, now, phase, prior):
         msg = self.factory()
@@ -78,15 +81,20 @@ class Observer:
             return "UPDATES", "SNAPSHOT_RECEIVED", stamp
         if msg.type != 1 or phase != "UPDATES":
             return "HALTED", "UPDATE_BEFORE_SNAPSHOT", prior
-        book = decode_depth(raw, self.factory, instrument_key=self.key,
-                            instrument_id=self.instrument_id, received_at=now)
+        decode_depth(raw, self.factory, instrument_key=self.key,
+                     instrument_id=self.instrument_id, received_at=now)
         if stamp < prior or (self._last and stamp < self._last):
             return phase, "OUT_OF_ORDER", prior
-        signature = (book.bid, book.ask, book.bid_qty, book.ask_qty)
+        signature = project_market(msg.feeds[self.key].fullFeed.marketFF,
+                                   instrument_id=self.instrument_id, start=self.start, stamp=stamp)
         if self._last == stamp:
             if signature != self._signature:
                 return "HALTED", "CONFLICTING_DEPTH", prior
             return phase, "DUPLICATE", prior
+        if signature.trade_at:
+            if self._trade_at and signature.trade_at < self._trade_at:
+                return "HALTED", "TRADE_TIME_REVERSAL", prior
+            self._trade_at = signature.trade_at
         self._last, self._signature = stamp, signature
         return phase, "D5_RECEIVED", stamp
 
@@ -137,7 +145,8 @@ class Observer:
                         terminal = "HALTED", "INVALID_EVENT"
                         break
                     yield Observation("OBSERVING" if synced else "SYNCING",
-                                      reason, now, stamp, count)
+                                      reason, now, stamp, count,
+                                      market=self._signature if reason == "D5_RECEIVED" else None)
         except PermissionError:
             terminal = "AUTH_REQUIRED", "AUTHORIZATION_ENDED"
         except TimeoutError:

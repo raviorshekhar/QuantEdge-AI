@@ -13,7 +13,8 @@ _FIELDS = {
     "backtest": "gross net charges trades drawdown reason",
     "events": "at type reason",
     "valuation": "price unrealized source fresh as_of",
-    "health": "status last_received last_trade price fresh",
+    "health": "status last_received last_trade price fresh trade_stale market quote_age envelope execution_eligible update_age_ms envelope_age_ms trade_age_ms",
+    "depth": "bid bid_qty ask ask_qty",
     "opening_range": "high low",
     "position": "direction quantity entry stop target risk opened margin planned costs estimate",
     "candles": "instrument_id timestamp open high low close",
@@ -37,9 +38,9 @@ def _pick(row: dict, fields: str) -> dict:
 
 
 def _serialize(data: dict) -> bytes:
-    result = _pick(data, "source gross net demo historical revision remaining total now recovery bid ask")
+    result = _pick(data, "source gross net demo historical revision remaining total now recovery bid ask observation contract")
     for key, fields in _FIELDS.items():
-        if key in ("candles", "signals", "trades", "events"):
+        if key in ("candles", "signals", "trades", "events", "depth"):
             result[key] = [_pick(row, fields) for row in data.get(key, [])]
         elif data.get(key) is not None:
             result[key] = _pick(data[key], fields)

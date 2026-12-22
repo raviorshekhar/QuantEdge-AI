@@ -6,7 +6,7 @@ _PAGE = """<!doctype html>
 <script defer src="/app.js"></script></head><body>
 <header><div class="line"><strong><svg width="27" height="24" viewBox="0 0 27 24" aria-hidden="true">
 <path d="M2 22L13 3h11L13 22z" stroke="currentColor" fill="none" stroke-width="3"/><path d="M17 17l7 6" stroke="currentColor" stroke-width="3"/></svg>
-QuantEdge <b>AI</b></strong><span class="tag">Paper only · Live disabled</span></div></header>
+QuantEdge <b>AI</b></strong><span class="tag" id="badge">Paper only · Live disabled</span></div></header>
 <div class="shell">
 <nav aria-label="Workspace"><small>Trading desk</small>
 <button id="nav-workspace" data-page="workspace">Workspace</button>
@@ -14,7 +14,7 @@ QuantEdge <b>AI</b></strong><span class="tag">Paper only · Live disabled</span>
 <button id="nav-strategy" data-page="strategy">Strategy</button>
 <button id="nav-backtesting" data-page="backtesting">Backtesting</button>
 <button id="nav-settings" data-page="settings">Settings</button>
-<div class="rail"><small>Data mode</small><p id="mode">Offline</p><small>Connection</small><p>Local only</p></div>
+<div class="rail"><small>Data mode</small><p id="mode">Offline</p><small>Connection</small><p id="connection">Local only</p></div>
 </nav><main>
 <div class="line"><div><small id="source">Loading local snapshot</small><h1 id="instrument">NIFTY Futures</h1>
 <div id="contract"></div></div><div class="end"><div id="status" role="status">Connecting to journal…</div><div id="clock"></div></div></div>
@@ -33,7 +33,8 @@ QuantEdge <b>AI</b></strong><span class="tag">Paper only · Live disabled</span>
 <div id="levels"></div><div class="note">Drag to pan · Scroll to zoom · Point or tap to inspect</div></section>
 <aside><section><div class="line"><h2>Signal review</h2><strong id="timer"></strong></div>
 <div id="setup"></div><div id="decision" class="buttons"></div></section>
-<section><h2>Position &amp; risk</h2><div id="position"></div></section></aside>
+<section id="book" hidden><h2>Indicative depth</h2><div id="depth"></div><p class="note">Exchange quote age unknown · No execution</p></section>
+<section id="exposure"><h2>Position &amp; risk</h2><div id="position"></div></section></aside>
 </div>
 <section data-panel="workspace journal"><h2>Signal history <small>Planned levels</small></h2><div id="signals"></div></section>
 <section data-panel="journal" hidden><h2>Trade journal <small>Realized · INR</small></h2>
@@ -59,7 +60,7 @@ QuantEdge <b>AI</b></strong><span class="tag">Paper only · Live disabled</span>
 <label class="choice">Replay speed <select id="default-speed"><option value="1">1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option></select></label>
 <p class="note">Chart preferences and speed are stored in this browser. Switching modes requires launching the desired local session. Live connectivity and financial parameters cannot be changed here.</p>
 <button id="restore">Restore display defaults</button></section>
-<footer>Private simulation · All times IST · No broker orders</footer>
+<footer>Private workspace · All times IST · No broker orders</footer>
 </main></div></body></html>"""
 
 _CSS = """
@@ -320,15 +321,15 @@ for(const key of ['journal-side','journal-exit','journal-search'])el(key).oninpu
 el('clear-filters').onclick=()=>{for(const key of ['journal-side','journal-exit','journal-search'])el(key).value='';journal()};
 function pages(d,done,interactive){
   const signal=d.signals?.at(-1),bt=d.backtest;
-  el('mode').textContent=d.demo?'Synthetic':d.historical?'Historical':'Read only';
+  el('mode').textContent=d.observation?'Observation':d.demo?'Synthetic':d.historical?'Historical':'Read only';
   el('rules').replaceChildren();el('summary').replaceChildren();
   row('rules','Range high / low',amount(d.opening_range?.high)+' / '+amount(d.opening_range?.low));
   row('rules','Stop','Opposite boundary');row('rules','Target','2R from fill');
   row('rules','Signal expiry','1 minute · exclusive');
   row('rules','Current setup',signal?.status||'No active proposal');
   row('summary','Completed candles',String(d.candles?.length||0));
-  if(!d.historical)row('summary','Manual simulation · closed trades',String(d.trades?.length??'—'));
-  if(!d.historical)row('summary','Manual simulation · net INR',amount(d.net));
+  if(!d.historical&&!d.observation)row('summary','Manual simulation · closed trades',String(d.trades?.length??'—'));
+  if(!d.historical&&!d.observation)row('summary','Manual simulation · net INR',amount(d.net));
   if(bt){
     row('summary','Research replay · exits',bt.reason);
     row('summary','Research trades',bt.trades);
@@ -342,14 +343,20 @@ function render(d){
   data=d;
   const h=d.health||{},v=d.valuation||{},p=d.position,s=d.signals?.at(-1);
   const demo=(d.demo===true||d.historical===true) && !!capability;
-  const bad=d.recovery==="Recovery required"||['STALE','DISCONNECTED','HALTED','HISTORY_CONFLICT','UNRESOLVED','AUTH_REQUIRED','SYNCING'].includes(h.status);
+  const bad=d.observation?h.status!=='OBSERVING':d.recovery==="Recovery required"||['STALE','DISCONNECTED','HALTED','HISTORY_CONFLICT','UNRESOLVED','AUTH_REQUIRED','SYNCING'].includes(h.status);
   el('instrument').textContent=d.historical?'Historical replay':'NIFTY Futures';
   el('source').textContent=d.source||'Unavailable';
-  el('contract').textContent=d.candles?.at(-1)?.instrument_id||'No contract loaded';
-  el('status').textContent=[h.status||'Unknown',d.recovery||'Offline',h.fresh?'Fresh in replay':'No live feed'].join('  ·  ');
+  el('contract').textContent=d.contract||d.candles?.at(-1)?.instrument_id||'No contract loaded';
+  el('badge').textContent=d.observation?'Observation only · Execution disabled':'Paper only · Live disabled';
+  el('connection').textContent=d.observation?h.status:'Local only';
+  el('status').textContent=d.observation?[h.status,h.market,d.recovery].join(' · '):[h.status||'Unknown',d.recovery||'Offline',h.fresh?'Fresh in replay':'No live feed'].join('  ·  ');
   el('clock').textContent='Received '+time(h.last_received)+' IST    ·    Last trade '+time(h.last_trade)+' IST';
+  if(d.observation&&numeric(h.update_age_ms))el('clock').textContent+=' · Ages (ms) update '+h.update_age_ms+' / envelope '+h.envelope_age_ms+' / trade '+(h.trade_age_ms??'—');
   el('warning').hidden=!bad;
-  el('warning').textContent=bad?(p?'Open exposure · ':'')+'Feed unavailable. Check journal before continuing.':'';
+  el('book').hidden=!d.observation;
+  el('exposure').hidden=!!d.observation;
+  table('depth',[...(d.depth||[])].reverse(),{bid_qty:'Size',bid:'Bid',ask:'Ask',ask_qty:'Size'});
+  el('warning').textContent=bad&&d.observation?'No current observation · Indicative prices withheld':bad?(p?'Open exposure · ':'')+'Feed unavailable. Check journal before continuing.':'';
   el('demo').hidden=!demo;
   el('replay').textContent=(d.historical?'Historical ':'Simulated ')+time(d.now)+' IST   ·   '+(d.candles?.length||0)+' / '+d.total+' bars';
   const done=d.candles?.length>=d.total;
@@ -362,11 +369,14 @@ function render(d){
   el('play').textContent=playing?'Pause':'Play';
   for(const b of el('actions').children)b.disabled=busy||(b.id==='reset'&&!!p)||((bad||done)&&!['reload','reset'].includes(b.id));
   el('stats').replaceChildren();
-  for(const [k,value,hint] of [
+  for(const [k,value,hint] of d.observation?[
+    ['Last trade',bad?null:h.price,h.trade_stale?'Stale or unavailable':'Trade time '+time(h.last_trade)+' IST'],
+    ['Best bid',d.bid,'Indicative · INR'],['Best ask',d.ask,'Indicative · INR'],
+    ['Depth levels',d.depth?.length,'Envelope '+time(h.envelope)+' IST']]:[
     ['Recorded price',bad?null:h.price,d.bid&&d.ask?'Bid '+amount(d.bid)+' · Ask '+amount(d.ask):'Last reported · INR'],
     ['Est. unrealized',v.fresh&&!bad?v.unrealized:null,v.source?v.source+' · '+time(v.as_of)+' · '+(v.fresh&&!bad?'Fresh':'Stale'):'No executable mark'],
     ['Realized gross',d.gross,'Closed trades · INR'],['Realized net',d.net,'After charges · INR']]){
-    const a=node('article');a.append(node('small',k),node('strong',amount(value),k==='Recorded price'?'':sign(value)),node('div',hint));el('stats').append(a);
+    const a=node('article');a.append(node('small',k),node('strong',k==='Depth levels'?String(value):amount(value),d.observation||k==='Recorded price'?'':sign(value)),node('div',hint));el('stats').append(a);
   }
   chart();
   el('position').replaceChildren();
@@ -382,7 +392,7 @@ function render(d){
   el('setup').replaceChildren();
   const pending=s?.status==='PENDING';
   el('timer').textContent=pending&&numeric(d.remaining)?d.remaining+'s left':'';
-  if(!s)el('setup').append(node('div',d.historical?'Historical price replay · decisions disabled.':'Waiting for an eligible breakout.','empty'));
+  if(!s)el('setup').append(node('div',d.observation?'No observed breakout · Requires complete opening history and configured cutoff.':d.historical?'Historical price replay · decisions disabled.':'Waiting for an eligible breakout.','empty'));
   else{
     row('setup',s.direction,s.status);
     if(pending){
@@ -394,7 +404,7 @@ function render(d){
   }
   el('decision').hidden=!(demo&&d.demo&&pending);
   for(const b of el('decision').children)b.disabled=busy||bad||!numeric(d.remaining)||Number(d.remaining)<=0;
-  table('signals',d.signals||[],{direction:'Side',status:'Decision',reason:'Reason',generated:'Available',expires:'Expires',entry:'Entry',stop:'Stop',target:'Target',signal_id:'Signal ID'});
+  table('signals',d.signals||[],{direction:'Side',status:'Decision',reason:'Reason',generated:d.observation?'Confirming close':'Available',expires:'Expires',entry:'Entry',stop:'Stop',target:'Target',signal_id:'Signal ID'});
   journal();pages(d,done,demo);
   table('events',d.events||[],{at:'Time',type:'Event',reason:'Reason'});
 }

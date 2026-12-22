@@ -29,6 +29,10 @@ class Message:
         quote = NS(bidP=99 if name == "different" else 100, askP=101, askQ=1, bidQ=1)
         full = NS(HasField=lambda k: k == "marketFF",
                   marketFF=NS(marketLevel=NS(bidAskQuote=[quote])))
+        if name == "deep":
+            full.marketFF.marketLevel.bidAskQuote.append(NS(bidP=99, askP=102, bidQ=2, askQ=2))
+        if name in ("trade", "oldtrade"):
+            full.marketFF.ltpc = NS(ltp=101, ltt=self.currentTs - (2000 if name == "oldtrade" else 0))
         key = "OTHER" if name == "wrong" else KEY
         self.feeds = {} if self.type == 2 else {
             key: NS(requestMode=0 if name == "ltpc" else 1, fullFeed=full)}
@@ -118,3 +122,22 @@ def test_wrong_mapping_prevents_transport_start():
                         timeout=5*SECOND, clock=lambda: START, response_factory=Message)
     with pytest.raises(ValueError, match="key"):
         list(observer.run(NS(instrument_key="NSE_FO|OTHER")))
+
+
+@pytest.mark.parametrize("change", [b"trade/0", b"deep/0"])
+def test_equal_envelope_conflicts_include_price_and_deeper_levels(replay, change):
+    rows = replay(*STARTUP, b"tick/0", change)
+    assert rows[-1].reason == "CONFLICTING_DEPTH"
+    assert rows[-1].market is None
+
+
+def test_only_new_depth_has_a_market_projection(replay):
+    rows = replay(*STARTUP, b"trade/0", b"trade/0", 1)
+    assert rows[2].market.price == 101 and rows[2].market.trade_at == START
+    assert rows[2].market.depth == ((100, 1, 101, 1),)
+    assert all(row.market is None for row in rows if row.reason != "D5_RECEIVED")
+
+
+def test_trade_time_cannot_reverse_even_on_new_envelope(replay):
+    rows = replay(*STARTUP, 2, b"trade/2", 3, b"oldtrade/3")
+    assert rows[-1].reason == "TRADE_TIME_REVERSAL"

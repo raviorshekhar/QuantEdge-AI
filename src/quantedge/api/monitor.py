@@ -103,7 +103,11 @@ def _serve(args):
         def read():
             return snapshot(PaperReplay(args.journal))
     read()
-    with TemporaryDirectory() as temp, make_server(read, args.port, demo=controller, private=bool(args.journal)) as server:
+    serve_local(read, args.port, controller=controller, private=bool(args.journal))
+
+
+def serve_local(read, port, *, controller=None, private=False, start=None, finished=None):
+    with TemporaryDirectory() as temp, make_server(read, port, demo=controller, private=private) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         if server.capability:
             launcher = Path(temp) / "QuantEdge.html"
@@ -116,7 +120,14 @@ def _serve(args):
         else:
             print(url, flush=True)
         try:
-            server.serve_forever()
+            if start:
+                start()
+            if finished:
+                server.timeout = 0.25
+                while not finished():
+                    server.handle_request()
+            else:
+                server.serve_forever()
         except KeyboardInterrupt:
             pass
 

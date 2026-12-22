@@ -1,0 +1,217 @@
+"""Explicit, read-only V3 transport. No token discovery, refresh, or startup I/O."""
+
+from contextlib import contextmanager, suppress
+from datetime import datetime, timedelta
+from http.client import HTTPSConnection
+import json
+from logging import Logger
+import re
+import socket
+import ssl
+from threading import Timer
+from time import monotonic
+from urllib.parse import quote, urlsplit
+
+import certifi
+from pydantic import SecretStr
+
+from quantedge.market_data.live import IntradayHistory, _utc
+from quantedge.market_data.providers.transport import RestrictedTransport
+from quantedge.market_data.providers.upstox import map_upstox_candles
+from quantedge.market_data.providers.upstox_stream import AUTHORIZE
+
+
+def _tls():
+    # Explicit trust roots. Ignore ambient proxy, SSLKEYLOGFILE and custom CA variables.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(certifi.where())
+    return context
+
+
+def _get(path, token, remaining, limit):
+    deadline = monotonic() + remaining()
+
+    def budget():
+        seconds = min(remaining(), deadline - monotonic())
+        if seconds <= 0:
+            raise TimeoutError
+        return seconds
+
+    conn = HTTPSConnection("api.upstox.com", timeout=budget(), context=_tls())
+    conn.set_debuglevel(0)
+    watchdog = None
+    try:
+        conn.connect()
+        stream = conn.sock
+
+        # The stdlib HTTP parser can do many socket reads for a single header.
+        def interrupt():
+            with suppress(OSError):
+                stream.shutdown(socket.SHUT_RDWR)
+
+        watchdog = Timer(budget(), interrupt)
+        watchdog.daemon = True
+        watchdog.start()
+        stream.settimeout(budget())
+        conn.request("GET", path, headers={
+            "Accept": "application/json", "Accept-Encoding": "identity",
+            "Authorization": "Bearer " + token.get_secret_value()})
+        stream.settimeout(budget())
+        with conn.getresponse() as response:
+            if response.status in (401, 403):
+                raise PermissionError
+            if (response.status != 200 or response.headers.get_content_type() != "application/json"
+                    or response.getheader("Content-Encoding", "identity") != "identity"):
+                raise ConnectionError
+            data = bytearray()
+            while len(data) <= limit and not response.isclosed():
+                stream.settimeout(budget())
+                chunk = response.read1(limit + 1 - len(data))
+                if not chunk:
+                    break
+                data.extend(chunk)
+            budget()
+            if len(data) > limit:
+                raise ConnectionError
+            payload = json.loads(data)
+            if payload["status"] != "success":
+                raise ConnectionError
+            return payload
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
+        conn.close()
+
+
+class _Stream:
+    """Sans-I/O avoids redirects and library reconnects. Caller owns the TLS socket."""
+
+    def __init__(self, stream, uri, remaining, max_bytes):
+        from websockets.client import ClientProtocol
+        from websockets.http11 import Response
+        from websockets.uri import parse_uri
+
+        logger = Logger("quantedge-private")
+        logger.disabled = True
+        self.protocol = ClientProtocol(parse_uri(uri), max_size=max_bytes, logger=logger)
+        self.stream, self.remaining = stream, remaining
+        self.protocol.send_request(self.protocol.connect())
+        self._flush()
+        self.events = self._receive()
+        event = next(self.events)
+        if not isinstance(event, Response) or event.status_code != 101:
+            raise ConnectionError
+
+    def _flush(self):
+        for chunk in self.protocol.data_to_send():
+            if chunk:
+                self.stream.settimeout(self.remaining())
+                self.stream.sendall(chunk)
+
+    def _receive(self):
+        deadline = monotonic() + self.remaining()
+        handshake = 0
+        while True:
+            left = min(self.remaining(), deadline - monotonic())
+            if left <= 0:
+                raise TimeoutError
+            self.stream.settimeout(left)
+            data = self.stream.recv(16384)
+            if not data:
+                raise ConnectionError
+            if handshake is not None:
+                handshake += len(data)
+                if handshake > 65536:
+                    raise ConnectionError
+            self.remaining()
+            self.protocol.receive_data(data)
+            if self.protocol.handshake_exc or self.protocol.parser_exc:
+                raise ConnectionError
+            self._flush()  # includes protocol-generated pong
+            for event in self.protocol.events_received():
+                handshake = None
+                yield event
+                deadline = monotonic() + self.remaining()
+
+    def send_binary(self, data):
+        self.protocol.send_binary(data)
+        self._flush()
+
+    def __iter__(self):
+        from websockets.frames import Opcode
+
+        for event in self.events:
+            if event.opcode in (Opcode.PING, Opcode.PONG):
+                yield "heartbeat", None
+            elif event.opcode == Opcode.BINARY and event.fin:
+                yield "binary", bytes(event.data)
+            else:
+                # No text, fragments or user-controlled subscriptions.
+                raise ConnectionError
+
+
+class _NetworkTransport(RestrictedTransport):
+    """A credential cannot be renewed or revived. Build a new client with new consent."""
+
+    def renew(self, expires_at):
+        raise PermissionError("Construct a new transport for a new credential")
+
+
+def build_transport(*, instrument_key: str, allowed_host: str, timeout: timedelta,
+                    clock, token: SecretStr, expires_at: datetime, max_bytes: int,
+                    allow_history: bool = False) -> RestrictedTransport:
+    """Construct only. The caller must explicitly authorize each observation session."""
+    if (not isinstance(token, SecretStr)
+            or not re.fullmatch(r"[A-Za-z0-9._~-]+", token.get_secret_value())
+            or type(max_bytes) is not int or max_bytes <= 0 or type(allow_history) is not bool):
+        raise ValueError("Invalid observation settings")
+    expiry = _utc(expires_at)
+
+    def remaining():
+        if transport._wire._expiry is None:
+            raise PermissionError("Observation revoked")
+        seconds = (expiry - _utc(clock())).total_seconds()
+        if seconds <= 0:
+            raise PermissionError("Observation credential expired")
+        return min(seconds, timeout.total_seconds())
+
+    def authorize(**policy):
+        if policy["url"] != AUTHORIZE:
+            raise PermissionError
+        return _get(urlsplit(AUTHORIZE).path, token, remaining, max_bytes)
+
+    @contextmanager
+    def connect(uri, **policy):
+        with socket.create_connection((allowed_host, 443), timeout=remaining()) as raw:
+            raw.settimeout(remaining())
+            with _tls().wrap_socket(raw, server_hostname=allowed_host) as secure:
+                yield _Stream(secure, uri.get_secret_value(), remaining, max_bytes)
+
+    transport = _NetworkTransport(instrument_key=instrument_key, allowed_host=allowed_host,
+                                  timeout=timeout, clock=clock, authorize=authorize,
+                                  socket=connect)
+    transport._wire.renew(expiry)
+    remaining()
+
+    def history():
+        wire = transport._wire
+        generation = wire._generation
+        wire._check(generation)
+        start = _utc(clock())
+        path = "/v3/historical-candle/intraday/" + quote(instrument_key, safe="") + "/minutes/1"
+        payload = _get(path, token, remaining, max_bytes)
+        remaining()
+        wire._check(generation)
+        map_upstox_candles(payload, instrument_key)
+        return IntradayHistory(instrument_key, "1m", start, payload)
+
+    if allow_history:
+        transport._history = history
+    return transport
+
+
+def fetch_intraday(transport: RestrictedTransport) -> IntradayHistory:
+    """Explicit opt-in. The consumer must still validate session and completed prefix."""
+    if not hasattr(transport, "_history"):
+        raise PermissionError("Intraday history disabled")
+    return transport._wire._io(transport._history)
