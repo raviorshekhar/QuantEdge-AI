@@ -1,5 +1,9 @@
 # Offline paper infrastructure · operator and review guide
 
+**Legacy monitoring modes only.** For Interactive Workspace V1, use
+[the current startup guide](controlled-observation.md). Synthetic decisions
+are available in --demo. Historical playback is separate and read-only.
+
 Live activation is disabled. The local server provides a read-only view. No login,
 credential lookup, external connection or order routing is required.
 
@@ -22,6 +26,7 @@ For a previously created simulation, supply the exact existing local file.
 .venv/bin/python -m quantedge.api.monitor --journal outputs/replay.sqlite
 ```
 
+Open the private launcher file URL and follow its local link.
 The example file is not shipped. Keep each journal in a private directory
 outside Git or under ignored outputs. No journal is created by the monitor.
 Only run on a trusted single-user machine. Loopback isolation and Host checks

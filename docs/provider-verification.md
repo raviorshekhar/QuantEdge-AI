@@ -1,5 +1,9 @@
 # Upstox V3 verification · 21 December 2026
 
+This LTPC probe measures trade-stream timing only. FRESH here says nothing
+about executable bid or ask age. See the [D5 observation checklist](controlled-observation.md)
+for the current offline transport and the limits on genuine quote verification.
+
 **Offline verification only.** No account was accessed. No authentic recorded
 wire capture was available. The local historical Parquet data cannot validate
 socket ordering, authentication or latency.
@@ -93,7 +97,7 @@ from the checkout. These tests use injected sockets and synthetic fixtures.
    Keep credential material in the authorized local secret boundary. Disable
    payload logging and verify TLS, grant expiry and restricted endpoint use.
 3. Subscribe to the one approved key. Record sanitized status counts, schema
-   version, timestamp ordering, quote age and ping/pong behavior. Verify a
+   version, timestamp ordering, unknown quote age and ping/pong behavior. Verify a
    stale trade stays stale through heartbeats. Verify expiry and disconnect
    clear eligibility and reconnect uses a new grant and subscription.
 4. Reconcile every completed minute against independently requested history,

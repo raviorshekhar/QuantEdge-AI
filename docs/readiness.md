@@ -1,5 +1,10 @@
 # QuantEdge AI · supervised paper pilot readiness
 
+**Historical assessment of the legacy monitor.** For the current Interactive
+Workspace V1 see [acceptance and screenshots](dashboard-v1.md), the
+[operator runbook](controlled-observation.md) and [approval packet](approval-packet.md).
+Legacy test counts and controls below describe the earlier checkpoint.
+
 **21 December 2026 · GO for offline engineering. NO-GO for live paper operation.**
 
 The local simulation can reproduce an approved research decision, record a

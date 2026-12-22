@@ -181,3 +181,12 @@ the synthetic D5 projection without an exchange quote time and rejected seven
 incompatible frames. Single-owner locking, stale-controller detection and private
 journal launch protect local recovery. Delayed valuations show exchange time.
 No authenticated connectivity, live activation or real orders.
+
+### Connectivity preparation · 22 December 2026 IST
+
+Workspace V1 commit 7674bb5 verified on origin/main. Separate offline preparation
+passed 38 focused tests and 686 total. Generated V3 synthetic status, snapshot,
+update and duplicate passed through the restricted fixture and observer.
+Both environments passed pip check. No authenticated access. See the
+[runbook](controlled-observation.md) and [approval packet](approval-packet.md)
+for remaining network, evidence and policy gates.
