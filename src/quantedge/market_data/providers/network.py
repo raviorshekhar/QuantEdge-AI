@@ -28,7 +28,7 @@ def _tls():
     return context
 
 
-def _get(path, token, remaining, limit):
+def _get(path, token, remaining, limit, *, check_status=None):
     deadline = monotonic() + remaining()
 
     def budget():
@@ -58,6 +58,8 @@ def _get(path, token, remaining, limit):
             "Authorization": "Bearer " + token.get_secret_value()})
         stream.settimeout(budget())
         with conn.getresponse() as response:
+            if check_status is not None:
+                check_status(response.status)
             if response.status in (401, 403):
                 raise PermissionError
             if (response.status != 200 or response.headers.get_content_type() != "application/json"

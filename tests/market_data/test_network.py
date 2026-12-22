@@ -201,3 +201,96 @@ def test_revoke_during_tls_prevents_sending_bearer(endpoint, monkeypatch):
     with pytest.raises(PermissionError), transport.observe():
         pytest.fail("Revoked connection")
     assert calls == ["closed"]
+
+
+def test_discovery_only_returns_hostname(monkeypatch, capsys):
+    from quantedge.api import discover_host
+    calls = []
+
+    def grant(path, token, budget, limit, **kwargs):
+        calls.append(path)
+        assert budget() == 10 and limit == 1048576
+        return {"status": "success", "data": {"authorized_redirect_uri": URL.replace(HOST, "verified.upstox.com")}}
+
+    monkeypatch.setattr(discover_host, "_get", grant)
+    assert discover_host.discover(SecretStr("fixture")) == "verified.upstox.com"
+    assert calls == ["/v3/feed/market-data-feed/authorize"]
+    assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("uri", [
+    URL, URL.replace(HOST, "xyz.upstox.com"), URL.replace(HOST, "verified.upstox.com.invalid"),
+    URL.replace(HOST, "verified.upstox.com:443"), URL.replace(HOST, "user@verified.upstox.com"),
+    URL.replace(HOST, "verified.upstox.com") + "&extra=x",
+    URL.replace(HOST, "verified.upstox.com").replace("wss:", "https:"),
+])
+def test_discovery_rejects_placeholder_or_malformed(monkeypatch, uri, capsys):
+    from quantedge.api import discover_host
+    monkeypatch.setattr(discover_host, "_get", lambda *a, **kw: {
+        "status": "success", "data": {"authorized_redirect_uri": uri}})
+    with pytest.raises(PermissionError) as error:
+        discover_host.discover(SecretStr("fixture"))
+    assert error.value.__context__ is None and uri not in str(error.value)
+    assert capsys.readouterr() == ("", "")
+
+
+def test_local_discovery_receipt_contains_host_only(monkeypatch, tmp_path, capsys):
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+    from quantedge.api import discover_host
+
+    folder = tmp_path / ".quantedge"
+    folder.mkdir(mode=0o700)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(sys, "argv", ["discover_host"])
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(discover_host, "getpass", lambda prompt: "test-secret")
+    calls = []
+
+    def grant(path, *args, **kwargs):
+        calls.append(path)
+        return {"status": "success", "data": {
+            "authorized_redirect_uri": URL.replace(HOST, "verified.upstox.com")}}
+
+    monkeypatch.setattr(discover_host, "_get", grant)
+    discover_host.main()
+    receipt = folder / "discovered-host.txt"
+    assert receipt.stat().st_mode & 0o777 == 0o600
+    assert receipt.read_text() == "verified.upstox.com\n"
+    with pytest.raises(SystemExit):
+        discover_host.main()
+    assert calls == ["/v3/feed/market-data-feed/authorize"]
+    output = capsys.readouterr()
+    assert all(s not in output.out + output.err for s in ("test-secret", "wss:", "code="))
+
+
+@pytest.mark.parametrize("error,expected", [
+    (PermissionError(URL), "ACCESS_DENIED"), (TimeoutError(URL), "TIMEOUT"),
+    (ConnectionError(URL), "CONNECTION_OR_HTTP_RESPONSE"),
+    (ssl.SSLError(URL), "TLS"), (ValueError(URL), "INVALID_RESPONSE"),
+])
+def test_discovery_redacts_diagnostics(monkeypatch, error, expected):
+    from quantedge.api import discover_host
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(discover_host, "_get", fail)
+    with pytest.raises(discover_host.DiscoveryError) as caught:
+        discover_host.discover(SecretStr("fixture"))
+    assert str(caught.value) == expected and caught.value.__context__ is None
+
+
+def test_discovery_http_error_never_follows_redirect(monkeypatch):
+    from quantedge.api import discover_host
+
+    def redirect(*args, check_status):
+        check_status(302)
+        pytest.fail("Redirect must stop the grant")
+
+    monkeypatch.setattr(discover_host, "_get", redirect)
+    with pytest.raises(discover_host.DiscoveryError, match="^HTTP_302$") as failure:
+        discover_host.discover(SecretStr("fixture"))
+    assert failure.value.__context__ is None

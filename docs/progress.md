@@ -216,3 +216,18 @@ window, cancellation, elapsed time and drift before sending. Revocation
 during TLS prevents sending the bearer. 142 targeted tests and all 764
 regressions passed, as did the three isolated protocol probes. No authenticated
 connection was attempted. Genuine testing requires a separate approved plan.
+
+### Restricted HTTPS discovery · 22 December 2026 IST
+
+The first attempt stopped without a hostname. After explicit retry approval,
+the one-shot helper received a validated Upstox hostname and discarded the
+signed URI. The local plan holds the exact hostname and a conservative cutoff
+for the operator-confirmed expiry date. The credential is never written to disk
+by the helper. The local session did not connect a WebSocket or access account
+or order data. No execution was enabled.
+
+36 targeted tests and 779 total passed. Initial clock checks were within
+100 ms including reported uncertainty. The private draft passed field checks
+and failed closed at the session evidence check. Revalidate the public master
+pair and clock on 23 December, confirm account data rights and require a new
+validated digest and separate authorization before a WebSocket connection.
