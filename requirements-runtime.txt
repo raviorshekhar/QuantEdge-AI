@@ -1,0 +1,15 @@
+# Python 3.12, macOS · offline review environment, 2026-12-21
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.28.1
+idna==3.20
+pyarrow==26.0.1
+pydantic==2.14.3
+pydantic-settings==2.16.3
+pydantic_core==2.50.4
+python-dotenv==1.2.4
+typing-inspection==0.4.5
+typing_extensions==4.16.0

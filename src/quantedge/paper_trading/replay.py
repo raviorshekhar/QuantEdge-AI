@@ -37,6 +37,8 @@ def dump(model):
 class PaperReplay:
     """One explicitly created simulation per file. Rebuild before accepting input."""
 
+    journal_key = "paper-v1"
+
     @classmethod
     def create(cls, path: Path, config: BacktestConfig):
         validate_orb_config(config)
@@ -47,13 +49,13 @@ class PaperReplay:
         settings = dump(config)
         BacktestConfig.model_validate_json(encode(settings))
         journal = Journal(path, create=True)
-        journal.append(Batch("paper-v1", settings, []), expected=0)
+        journal.append(Batch(cls.journal_key, settings, []), expected=0)
         return cls(path)
 
     def __init__(self, path: Path):
         self._journal = Journal(path)
         batches = self._journal.initial_batches
-        if not batches or batches[0].key != "paper-v1":
+        if not batches or batches[0].key != self.journal_key:
             raise JournalConflict("Unknown paper session")
         self.config = BacktestConfig.model_validate_json(encode(batches[0].observation))
         validate_orb_config(self.config)
@@ -65,10 +67,20 @@ class PaperReplay:
         self.price = self.last_trade = None
         self.at = self.session.start
         self._seen = {}
+        self._initialize(batches[0])
         for batch in batches[1:]:
             if batch.key in self._seen or self._reduce(batch.observation) != batch:
                 raise JournalConflict("Divergent paper history")
             self._seen[batch.key] = batch.observation
+
+    def matches_history(self, batches):
+        """An old controller must not reset or display a different active journal."""
+        return (len(batches) == 1 + len(self._seen)
+                and batches[0] == self._journal.initial_batches[0]
+                and all(self._seen.get(b.key) == b.observation for b in batches[1:]))
+
+    def _initialize(self, header):
+        pass
 
     def _record(self, kind, at, key, **fields):
         obs = dict(kind=kind, at=utc(at).isoformat(), key=key, **fields)
@@ -240,12 +252,18 @@ class PaperReplay:
                 self.price, self.last_trade = Decimal(obs["price"]), obs["traded"]
                 self.health = "RECORDED"
             else:
-                raise JournalConflict("Unknown input")
-            if self.status in ("PENDING", "ACCEPTED") and at > self.signal.generated_at:
+                self._extra(obs, events)
+            if self.status in ("PENDING", "ACCEPTED") and self._missed(at):
                 self.status = "EXPIRED" if at >= self.signal.expires_at else "CANCELLED"
                 self.reason = "EXPIRY" if self.status == "EXPIRED" else "MISSED_OPEN"
                 events.append(dict(type=self.status, reason=self.reason))
         return Batch(obs["key"], obs, events)
+
+    def _extra(self, obs, events):
+        raise JournalConflict("Unknown input")
+
+    def _missed(self, at):
+        return at > self.signal.generated_at
 
     def _bar(self, bar, events):
         expected = self.bars[-1].close_time if self.bars else self.session.start
@@ -260,7 +278,7 @@ class PaperReplay:
         self.price = None
         if not bar.volume:
             events.append(dict(type="ZERO_VOLUME", exposed=self.position is not None))
-        if self.position:
+        if self.position and self._uses_bar(bar):
             pos = self.position
             if pos["entry_time"] == bar.open_time and pos["entry_reference"] != bar.open:
                 raise JournalConflict("Fill and recorded open disagree")
@@ -269,12 +287,7 @@ class PaperReplay:
                 exit_data = bar.close, ExitReason.SESSION_END
             if exit_data:
                 price, reason = exit_data
-                self.trade = BacktestEngine.close_trade(pos, price, bar.close_time, reason, self.config)
-                if self.trade.accounting.entry_costs != pos["entry_costs"]:
-                    raise JournalConflict("Opening charges changed")
-                self.position = None
-                events.extend([dict(type="EXIT_ORDER", trade_id=self.trade.trade_id, reason=reason.value),
-                               dict(type="EXIT_FILL", trade=dump(self.trade))])
+                self._close(price, bar.close_time, reason, events)
         if bar.close_time == self.session.start + WINDOW:
             self.opening = calculate_opening_range(
                 list(self.bars), instrument_id=bar.instrument_id, start=self.session.start,
@@ -289,11 +302,28 @@ class PaperReplay:
                 self.status = "PENDING"
                 events.append(dict(type="PROPOSED", signal=dump(self.signal)))
 
+    def _uses_bar(self, bar):
+        return True
+
+    def _close(self, price, at, reason, events):
+        pos = self.position
+        self.trade = BacktestEngine.close_trade(pos, price, at, reason, self.config)
+        if self.trade.accounting.entry_costs != pos["entry_costs"]:
+            raise JournalConflict("Opening charges changed")
+        self.position = None
+        events.extend([dict(type="EXIT_ORDER", trade_id=self.trade.trade_id, reason=reason.value),
+                       dict(type="EXIT_FILL", trade=dump(self.trade))])
+
     def _enter(self, price, events):
         cfg, signal = self.config, self.signal
         terms, bps = cfg.economics, cfg.slippage_bps
         size, plan = plan_entry(terms, signal, self.at, cfg.initial_capital, bps,
                                 terms.daily_planned_risk_cap)
+        self._fill(price, events, size, plan)
+
+    def _fill(self, price, events, size, plan):
+        cfg, signal = self.config, self.signal
+        terms, bps = cfg.economics, cfg.slippage_bps
         events.append(dict(type="SIZING", evidence=dump(size)))
         reason = size.reason
         if plan:
@@ -306,6 +336,7 @@ class PaperReplay:
             else:
                 try:
                     risk = risk_at_fill(terms, plan, self.at, fill, bps)
+                    reason = self._risk_rejection(size, risk)
                 except InvalidGeometry:
                     reason = "INVALID_ROUNDED_GEOMETRY"
         if reason:
@@ -326,3 +357,7 @@ class PaperReplay:
         events.extend([dict(type="ENTRY_ORDER", trade_id=trade_id, quantity=size.quantity),
                        dict(type="ENTRY_FILL", trade_id=trade_id, risk=dump(risk),
                             charges=dump(entry_costs))])
+
+
+    def _risk_rejection(self, size, risk):
+        return None

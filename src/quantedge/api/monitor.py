@@ -1,6 +1,11 @@
 """Loopback-only monitor of a recovered paper session or the repository sample."""
 
 import argparse
+import fcntl
+from contextlib import contextmanager, nullcontext
+import os
+from datetime import date
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 from quantedge.api.dashboard import make_server
@@ -42,14 +47,53 @@ def snapshot(run: PaperReplay) -> dict:
     )
 
 
+@contextmanager
+def state_owner(directory: Path):
+    """Hold a process-exclusive advisory lease for the entire server lifetime."""
+    fd = os.open(directory / ".workspace.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("State directory already in use. Stop the other workspace first.") from None
+        yield
+    finally:
+        os.close(fd)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--journal", type=Path)
     source.add_argument("--sample", action="store_true")
+    source.add_argument("--demo", action="store_true", help="interactive synthetic paper session")
+    source.add_argument("--history", type=Path, help="private historical minute Parquet")
+    parser.add_argument("--date", type=date.fromisoformat, help="historical date in IST")
+    parser.add_argument("--state", type=Path, default=Path.home() / ".quantedge" / "offline")
     parser.add_argument("--port", type=int, default=0)
     args = parser.parse_args()
-    if args.sample:
+    if bool(args.history) != bool(args.date):
+        parser.error("Use --history with --date YYYY-MM-DD")
+    if args.demo or args.history:
+        args.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = args.state.stat()
+        if args.state.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            parser.error("Choose a private state directory with mode 0700")
+    with state_owner(args.state) if args.demo or args.history else nullcontext():
+        _serve(args)
+
+
+def _serve(args):
+    controller = None
+    if args.demo or args.history:
+        if args.demo:
+            from quantedge.api.demo import Demo
+            controller = Demo(args.state)
+        else:
+            from quantedge.api.history import History
+            controller = History(args.history, args.date, args.state)
+        read = controller.read
+    elif args.sample:
         bars = load_candles(Path("data/sample/nifty_futures_sample.csv"))
         def read():
             return dict(source="CSV fixture · chart only · no strategy or fills",
@@ -59,8 +103,18 @@ def main():
         def read():
             return snapshot(PaperReplay(args.journal))
     read()
-    with make_server(read, args.port) as server:
-        print(f"http://127.0.0.1:{server.server_port}/", flush=True)
+    with TemporaryDirectory() as temp, make_server(read, args.port, demo=controller, private=bool(args.journal)) as server:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        if server.capability:
+            launcher = Path(temp) / "QuantEdge.html"
+            launcher.touch(mode=0o600)
+            launcher.write_text(
+                '<!doctype html><meta name="referrer" content="no-referrer">'
+                f'<a href="{url}#{server.capability}">Open private QuantEdge workspace</a>'
+            )
+            print(launcher.as_uri(), flush=True)
+        else:
+            print(url, flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -151,3 +151,33 @@ final 622 tests passed. No trading defaults or authenticated access added.
 Offline checkpoint accepted for normal push. The [public evidence register](research/evidence-checklist.md)
 records archive timeouts and missing inputs. Manual execution, read-only
 connectivity and supervised live activation remain separate approval gates.
+
+## 2026-12-21 · Accepted checkpoint and workspace V1
+
+The 27-file offline milestone passed 622 tests, matched the reviewed manifest
+and was pushed without force as c2909a2882c66001dbf7a22cd189a87b3d8a43f4.
+Verified a clean tree, matching live origin/main and zero divergence before
+new work. The following workspace and manual changes remain uncommitted.
+
+[Interactive workspace and browser evidence](dashboard-v1.md) · [Manual execution](manual-execution.md)
+· [Contract evidence](research/evidence-update.md). Final regression suite
+644 passed, including 23 focused manual and dashboard cases. Independent QA
+reproduced missing-minute and malformed-frame failures, then verified
+unresolved exposure and durable quarantine after correction. The generated
+Upstox schema accepted simulated D5 frames and rejected seven incompatible
+cases. No authenticated services accessed. No real orders or live switch.
+
+The manual policy is approved for offline testing. Numerical settings,
+account entitlements, financial inputs, genuine depth and latency checks,
+operational recovery and dependency release review remain outstanding.
+Obtain explicit approval for controlled read-only access and separate
+approval for activation. No performance claim.
+
+### Workspace V1 acceptance · 22 December 2026 IST
+
+648 regressions passed. Offline Chrome passed desktop and mobile demo interactions
+and synthetic history replay with restart. The generated V3 schema probe accepted
+the synthetic D5 projection without an exchange quote time and rejected seven
+incompatible frames. Single-owner locking, stale-controller detection and private
+journal launch protect local recovery. Delayed valuations show exchange time.
+No authenticated connectivity, live activation or real orders.
