@@ -28,10 +28,10 @@ else capability = capability ? '' : remember('.access');
 let page = remember('.page');
 let snapshot = null, busy = false;
 const interactive = () => snapshot && ['demo','history'].includes(snapshot.mode);
-const controls = window.replayControls;
+const controls = window.replayControls(request);
 function navigate(id) {
   page = Object.hasOwn(pages, id) ? id : 'terminal';
-  controls?.pause();
+  controls.pause();
   remember('.page',page);
   for (const tab of $('nav').children) {
     if (tab.dataset.page === page) tab.setAttribute('aria-current','page');
@@ -111,14 +111,17 @@ function facts(id, rows) {
     return row;
   }));
 }
-function render(d) {
+function validate(d) {
   if (d.schema_version !== 2 || !Object.hasOwn(modes,d.mode) || d.observation ||
       d.health.execution_eligible !== false || !Array.isArray(d.series['1m'])) throw Error('schema');
+}
+function render(d) {
   snapshot = d;
   $('error').hidden = true;
   $('content').hidden = false;
   $('source').textContent=d.source;
   $('mode').textContent=modes[d.mode];
+  $('priceLabel').textContent=d.mode==='journal'?'Last reported':'Last close';
   $('price').textContent=d.health.price??'—';
   $('contract').textContent=d.candles.at(-1)?.instrument_id || 'No visible bars';
   const at=d.now||d.health.last_received;
@@ -134,18 +137,13 @@ function render(d) {
   ]):[['Signal timeline','No events supplied']]);
   $('sources').replaceChildren(...['terminal','edge','journal','lab'].map(id=>
     button(pages[id][0],()=>navigate(id))));
-  if (controls) controls.render(d);
-  else {
-    $('health').textContent=d.health.status+' · '+(d.recovery||'Offline');
-    facts('chart',Object.entries(d.series).map(([key,bars])=>[key+' complete bars',bars.length]));
-    facts('summary',[['Signals',d.signals.length],['Trades',d.trades.length]]);
-    facts('trades',d.trades.length?d.trades.map(t=>[t.trade_id,t.net]):[['Closed trades','None supplied']]);
-  }
+  controls.render(d);
 }
 async function request(action=null) {
   if (busy || (action && !interactive())) return false;
   busy=true;
-  controls?.lock(true);
+  controls.lock(true);
+  $('retry').disabled=true;
   try {
     if (!capability) throw Error('403');
     const headers={Authorization:'Bearer '+capability};
@@ -157,7 +155,11 @@ async function request(action=null) {
     }
     const response=await fetch(action?'/action':'/snapshot',options);
     if (!response.ok) throw Error(String(response.status));
-    render(await response.json());
+    const next=await response.json();
+    validate(next);
+    // A paused session may be advanced from a second tab. Refresh, never retry a decision.
+    if (action || !interactive() || snapshot.revision !== next.revision ||
+        snapshot.recovery !== next.recovery) render(next);
     return true;
   } catch (error) {
     snapshot=null;
@@ -170,13 +172,19 @@ async function request(action=null) {
     $('mode').textContent='OFFLINE';
     $('source').textContent='Session unavailable';
     for (const key of ['price','contract','clock']) $(key).textContent='';
-    controls?.clear();
+    controls.clear();
     return false;
   } finally {
     busy=false;
-    controls?.lock(false);
+    controls.lock(false);
+    $('retry').disabled=false;
   }
 }
 $('retry').onclick=()=>request();
 navigate(page);
 request();
+
+// Read-only refresh keeps paused views current if the backend changes or stops.
+setInterval(()=>{
+  if (snapshot && !document.hidden && !controls.playing()) request();
+}, 2500);

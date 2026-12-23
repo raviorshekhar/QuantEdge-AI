@@ -1,0 +1,44 @@
+.qe-card,.qe-health {
+  background:var(--bg);
+  border:1px solid var(--line);
+  border-radius:12px;
+  min-width:0;
+  overflow-wrap:anywhere;
+  font-size:13px;
+  font-variant-numeric:tabular-nums;
+}
+.qe-card {padding:0 16px 14px; container-type:inline-size}
+.qe-heading,.qe-pair,.qe-health {display:flex;align-items:center;gap:8px}
+.qe-heading,.qe-pair {justify-content:space-between}
+.qe-heading {padding:14px 0;border-bottom:1px solid var(--line);margin-bottom:10px}
+.qe-heading h2 {font-size:15px;font-weight:600;letter-spacing:-.2px;margin:0}
+.qe-chip {padding:4px 7px;border-radius:5px;background:color-mix(in srgb,var(--a) 10%,transparent);font-size:11px;color:var(--a)}
+.qe-pair {padding:6px 0;line-height:1.4}
+.qe-pair span,.qe-hint,.qe-book th,.qe-label {font-size:12px;color:var(--dim);font-weight:400}
+.qe-pair strong {font-weight:550;text-align:right}
+.qe-health {gap:4px 22px;padding:7px 14px;flex-wrap:wrap}
+.qe-health .qe-pair {font-size:12px;padding:2px 0}
+.qe-hint {margin:6px 0 0;line-height:1.5}
+.qe-hint+.qe-pair {margin-top:8px}
+.qe-label {margin-top:14px}
+.qe-mark {display:block;font-size:25px;line-height:1.25;margin-top:4px;font-weight:550}
+.qe-loss {color:var(--r)}
+.qe-gain {color:var(--g)}
+.qe-summary {border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
+.qe-heading+.qe-summary {border:none;padding:0;margin-top:0}
+.qe-book {table-layout:fixed;width:100%;border-spacing:0;border-collapse:collapse}
+.qe-book :is(td,th) {text-align:right;padding:8px 3px;border:none;font-size:12px}
+.qe-book :is(td,th):nth-child(odd) {text-align:left}
+.qe-book :is(td,th):is(:first-child,:last-child) {width:20%}
+.qe-book td:nth-child(2) {color:var(--g);padding-right:8px}
+.qe-book td:nth-child(3) {color:var(--r);padding-left:8px}
+.qe-book td:first-child {background:linear-gradient(to left,#22d8b431 var(--size,0%),transparent 0)}
+.qe-book td:last-child {background:linear-gradient(to right,#ff75842e var(--size,0%),transparent 0)}
+.qe-fields {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 14px}
+.qe-fields .qe-pair {align-items:start;flex-direction:column;justify-content:start;gap:4px}
+.qe-fields strong {text-align:left}
+.qe-card summary {cursor:pointer;padding:10px 0}
+.qe-card summary strong {margin-left:14px}
+@container (max-width: 480px) {
+  .qe-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+}

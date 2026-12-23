@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>QuantEdge AI · Offline workspace</title>
   <link rel="stylesheet" href="/shell.css">
+  <link rel="stylesheet" href="/panels.css">
+  <script defer src="/chart.js"></script>
+  <script defer src="/panels.js"></script>
+  <script defer src="/replay.js"></script>
   <script defer src="/shell.js"></script>
 </head>
 <body>
@@ -20,15 +24,44 @@
   <main id="workspace" tabindex="-1">
     <section id="error" role="alert" hidden><span></span> <button id="retry">Refresh session</button></section>
     <div class="headline"><div><h1 id="title">Terminal</h1><p id="source">Connecting to the local session…</p></div>
-      <div id="instrument"><strong id="price"></strong><span id="contract"></span></div>
+      <div id="instrument"><small id="priceLabel">Last reported</small><strong id="price"></strong><span id="contract"></span></div>
     </div>
     <div id="content" hidden>
       <section id="terminal" class="page">
-        <div id="health" class="card"></div>
+        <div id="health"></div>
+        <div id="replay" class="card" hidden>
+          <div class="strip">
+            <button id="play" aria-pressed="false">Play</button>
+            <select id="speed" aria-label="Target playback speed">
+              <option value="1">1×</option><option value="5">5×</option>
+              <option value="10">10×</option><option value="20">20×</option>
+            </select>
+            <button id="tick">+1 sec</button>
+            <button id="step">+1 min</button>
+            <button id="fast">+30 min</button>
+            <button id="finish" title="Advance to the end, expiring unconfirmed signals">Finish</button>
+            <span id="count"></span>
+            <button id="reload">Recover</button>
+            <button id="reset">Reset</button>
+          </div>
+          <progress id="progress" aria-label="Completed candles"></progress>
+        </div>
         <div id="columns">
-          <div id="primary"><div id="chart" class="card"></div></div>
+          <div id="primary">
+            <div id="chart" class="card"></div>
+            <div id="signals"></div>
+          </div>
           <div id="divider" role="separator" aria-label="Resize terminal panels" aria-orientation="vertical" tabindex="0"></div>
-          <aside id="secondary"><div class="card" id="summary"></div></aside>
+          <aside id="secondary">
+            <section id="decision" class="card inset" hidden>
+              <div class="strip"><h2>Simulated decision</h2><strong id="remaining"></strong></div>
+              <p id="proposal"></p>
+              <div class="strip"><button id="accept">Accept</button><button id="reject">Reject</button></div>
+              <p>Acceptance requires a later eligible simulated quote to fill.</p>
+            </section>
+            <div id="depth"></div>
+            <div id="risk"></div>
+          </aside>
         </div>
       </section>
       <section id="flow" class="page card inset" hidden>
@@ -42,7 +75,7 @@
         <div id="study"></div>
       </section>
       <section id="edge" class="page card inset" hidden><h2>Session events</h2><div id="events"></div></section>
-      <section id="journal" class="page" hidden><div id="trades" class="card"></div></section>
+      <section id="journal" class="page" hidden><div id="trades"></div></section>
       <section id="copilot" class="page card inset" hidden>
         <h2>Evidence available for review</h2><p>No language model is connected. Review these source records directly.</p>
         <div id="sources"></div>

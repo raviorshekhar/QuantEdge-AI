@@ -1,0 +1,290 @@
+"""Exercise private V2 with disposable synthetic sessions in headless Chrome on macOS."""
+
+import argparse
+from base64 import b64decode
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import select
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Thread
+import time
+
+from quantedge.api.dashboard import make_server
+from quantedge.api.demo import START, Demo, _bar
+from quantedge.api.display_v2 import serialize
+from quantedge.api.history import History
+from quantedge.market_data.parquet_store import write_candles
+
+
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+SCREENSHOTS = Path(__file__).resolve().parents[1] / "docs/verification/v2"
+
+
+class Browser:
+    """Exchange NUL-delimited DevTools commands on local pipes, with no debugging port."""
+
+    def __init__(self, proc, base):
+        self.proc, self.base = proc, base
+        self.counter = 0
+        self.buffer = b""
+        self.session = None
+        self.errors = []
+        target = self.command("Target.createTarget", url="about:blank")["targetId"]
+        self.session = self.command("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+        for domain in ("Runtime", "Network", "Log", "Page", "Accessibility"):
+            self.command(domain + ".enable")
+
+    def command(self, method, **params):
+        self.counter += 1
+        message = dict(id=self.counter, method=method, params=params)
+        if self.session:
+            message["sessionId"] = self.session
+        self.proc.stdin.write(json.dumps(message).encode() + b"\0")
+        self.proc.stdin.flush()
+        while True:
+            while b"\0" not in self.buffer:
+                if not select.select([self.proc.stdout], [], [], 10)[0]:
+                    raise TimeoutError(method)
+                chunk = self.proc.stdout.read1(65536)
+                if not chunk:
+                    raise RuntimeError("Browser closed during verification")
+                self.buffer += chunk
+            raw, self.buffer = self.buffer.split(b"\0", 1)
+            event = json.loads(raw)
+            if event.get("id") == self.counter:
+                if "error" in event:
+                    raise RuntimeError(method)
+                return event["result"]
+            kind = event.get("method")
+            payload = event.get("params", {})
+            # Never echo browser messages or URLs containing a capability.
+            if kind == "Runtime.exceptionThrown":
+                self.errors.append("uncaught script exception")
+            if kind == "Log.entryAdded" and payload["entry"]["level"] == "error":
+                self.errors.append("browser error")
+            if kind == "Network.requestWillBeSent" and not payload["request"]["url"].startswith(self.base):
+                self.errors.append("unexpected request origin")
+
+    def js(self, expression):
+        reply = self.command("Runtime.evaluate", expression=expression, returnByValue=True)
+        if "exceptionDetails" in reply:
+            raise RuntimeError("Browser evaluation failed")
+        return reply["result"].get("value")
+
+    def wait(self, condition):
+        end = time.monotonic() + 6
+        while not self.js(f"Boolean({condition})"):
+            if time.monotonic() > end:
+                raise TimeoutError(f"Condition failed: {condition}, errors: {self.errors}")
+            time.sleep(.05)
+
+    def click(self, selector, drag=0):
+        target = f'document.querySelector({json.dumps(selector)})'
+        self.wait(f"{target}?.getClientRects().length && !{target}.disabled")
+        x, y = self.js(f"""(()=>{{
+            const el={target};
+            el.scrollIntoView({{block:'center',inline:'center'}});
+            const r=el.getBoundingClientRect();
+            return [r.x+r.width/2,r.y+r.height/2];
+        }})()""")
+        self.command("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        self.command("Input.dispatchMouseEvent", type="mousePressed", buttons=1, x=x, y=y, button="left", clickCount=1)
+        if drag:
+            self.command("Input.dispatchMouseEvent", type="mouseMoved", button="left", x=x+drag, y=y, buttons=1)
+        self.command("Input.dispatchMouseEvent", type="mouseReleased", x=x+drag, y=y, button="left", clickCount=1)
+        time.sleep(.12)
+
+    def check(self):
+        assert self.js("document.documentElement.scrollWidth <= innerWidth"), "Page overflow"
+        assert self.js("document.querySelector('#error').hidden"), "Unexpected error panel"
+        nodes = self.command("Accessibility.getFullAXTree")["nodes"]
+        buttons = [n for n in nodes if n["role"]["value"] == "button" and not n["ignored"]]
+        assert buttons and all(n.get("name", {}).get("value", "").strip() for n in buttons)
+        assert not self.errors, self.errors
+
+    def capture(self, name):
+        self.command("Input.dispatchMouseEvent", type="mouseMoved", x=0, y=0)
+        height = self.js("scrollTo(0,0);document.documentElement.scrollHeight")
+        time.sleep(.2)
+        self.check()
+        clip = dict(x=0, y=0, width=self.js("innerWidth"), height=height, scale=1)
+        shot = self.command("Page.captureScreenshot", format="png", captureBeyondViewport=True, clip=clip)
+        SCREENSHOTS.mkdir(parents=True, exist_ok=True)
+        (SCREENSHOTS / (name + ".png")).write_bytes(b64decode(shot["data"]))
+
+
+@contextmanager
+def browser(profile, base):
+    # Chrome uses descriptors 3 and 4. Redirect before exec with fixed shell syntax.
+    args = ["/bin/sh", "-c", 'exec "$@" 3<&0 4>&1 >/dev/null', "verify", CHROME,
+            "--headless=new", "--remote-debugging-pipe", "--disable-background-networking",
+            "--no-first-run", "--disable-default-apps", "--disable-sync", "--disable-component-update",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+            "--user-data-dir=" + str(profile), "about:blank"]
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        try:
+            yield Browser(proc, base)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+
+def shell(page, server, width, height):
+    page.command("Emulation.setDeviceMetricsOverride", width=width, height=height,
+                 deviceScaleFactor=1, mobile=width < 600)
+    page.command("Page.navigate", url=page.base + "#" + server.capability)
+    page.wait("document.querySelector('#content:not([hidden])') && !location.hash")
+    assert page.js("document.querySelector('#mode').textContent.includes('SYNTHETIC')")
+    assert page.js("!document.body.innerText.includes(" + json.dumps(server.capability) + ")")
+    page.check()
+    page.click("#collapse")
+    assert page.js("document.querySelector('#collapse').getAttribute('aria-expanded') === 'false'")
+    page.click("#collapse")
+    if width > 1050:
+        panel = "document.querySelector('#secondary').clientWidth"
+        initial = page.js(panel)
+        page.click("#divider", drag=-50)
+        assert page.js(panel) > initial, (initial,page.js(panel),page.js("document.activeElement.id"))
+    for key in ("flow", "markets", "lab", "edge", "journal", "copilot", "terminal"):
+        page.click(f"#nav button[data-page={key}]")
+        page.wait(f"!document.querySelector('#{key}').hidden")
+        page.check()
+
+
+def terminal(page, demo, suffix):
+    page.wait("document.querySelector('#chart svg rect')")
+    page.capture("pending" + suffix)
+    status = "document.querySelector('#chart .chart-status').textContent"
+    assert "ORB" in page.js(status) and "Planned levels" in page.js(status)
+    page.click("#chart [aria-label='Toggle opening range']")
+    assert "ORB" not in page.js(status)
+    page.click("#chart [aria-label='Toggle opening range']")
+    bars = "document.querySelectorAll('#chart svg rect').length"
+    count = page.js(bars)
+    for label in ("5 minutes", "15 minutes", "1 minute"):
+        selector = f"#chart [aria-label='{label}']"
+        page.click(selector)
+        assert page.js(f'document.querySelector({json.dumps(selector)}).getAttribute("aria-pressed")') == "true"
+    page.click("#chart [aria-label='Zoom in']")
+    assert page.js(bars) < count
+    page.click("#chart [aria-label='Reset view']")
+    page.js("document.querySelector('#chart svg').focus()")
+    page.command("Input.dispatchKeyEvent", type="keyDown", key="ArrowLeft", code="ArrowLeft")
+    page.command("Input.dispatchKeyEvent", type="keyUp", key="ArrowLeft", code="ArrowLeft")
+    assert page.js("document.querySelectorAll('#chart svg g line').length >= 2")
+    page.click("#accept")
+    page.wait("document.querySelector('#depth tbody tr') && document.querySelector('#risk .qe-mark')")
+    assert demo.read()["position"]
+    assert page.js("document.querySelectorAll('#depth tbody tr').length") == 1
+    assert "Position levels" in page.js(status)
+    assert page.js("document.querySelector('#reset').disabled")
+    page.capture("position" + suffix)
+    # Exercise all depth slots with an isolated visual fixture, never replay inputs.
+    assert page.js("""(original => {
+        const fixture = structuredClone(original);
+        fixture.depth = Array.from({length:5}, (_,i) => ({
+            bid: 25000-i, ask: 25001+i, bid_qty: 10+i, ask_qty: 20+i
+        }));
+        try {
+            renderPanels(fixture);
+            const bids = Array.from(document.querySelectorAll('#depth tbody tr'),
+                                    row => row.cells[1].textContent);
+            fixture.health.fresh = false;
+            renderPanels(fixture);
+            return bids.join(',') === '25000,24999,24998,24997,24996' &&
+                   !document.querySelector('#depth tbody tr');
+        } finally {
+            renderPanels(original);
+        }
+    })(""" + serialize(demo.read()).decode() + ")")
+    for _ in range(5):
+        page.click("#tick")
+    page.wait("!document.querySelector('#depth tbody tr') && document.querySelector('#risk .qe-mark').textContent==='—'")
+    assert demo.read()["valuation"]["unrealized"] is None
+    page.click("#finish")
+    page.wait("document.querySelector('#study').textContent.includes('Research trades')")
+    page.wait("document.querySelector('#trades details')")
+    assert len(demo.read()["trades"]) == 1
+    page.click("#nav button[data-page=lab]")
+    assert page.js("document.querySelector('#study').textContent.includes('Maximum drawdown')")
+    page.click("#nav button[data-page=journal]")
+    page.click("#trades details summary")
+    assert page.js("document.querySelector('#trades details').open")
+    page.capture("journal" + suffix)
+    page.click("#nav button[data-page=terminal]")
+    page.click("#reset")
+    page.click("#reset")
+    before = page.js("document.querySelector('#clock').textContent")
+    page.click("#play")
+    page.wait("document.querySelector('#clock').textContent !== " + json.dumps(before))
+    page.click("#play")
+    assert 0 < demo.read()["remaining"] < 60
+    page.click("#reject")
+    page.wait("document.querySelector('#signals').textContent.includes('REJECTED')")
+    assert demo.read()["signals"][0]["status"] == "REJECTED"
+    page.click("#reset")
+    page.click("#reset")
+    page.click("#step")
+    page.wait("document.querySelector('#signals').textContent.includes('EXPIRED')")
+    assert not page.js("document.querySelector('#accept').getClientRects().length")
+    page.check()
+
+
+def historical(page, history):
+    assert not page.js("document.querySelector('#accept')?.getClientRects().length")
+    assert len(history.read()["candles"]) == 1
+    page.click("#chart [aria-label='5 minutes']")
+    assert page.js("document.querySelector('#chart').textContent.includes('No completed 5m')")
+    for _ in range(4):
+        page.click("#tick")
+    page.wait("document.querySelector('#chart svg rect')")
+    assert len(history.read()["candles"]) == 5
+    assert not page.js("document.querySelector('#chart .chart-status').textContent.includes('ORB')")
+    page.command("Page.reload")
+    page.wait("document.querySelector('#content:not([hidden])')")
+    assert len(history.read()["candles"]) == 5
+    page.check()
+
+
+@contextmanager
+def workspace(controller, root):
+    with make_server(controller.read, 0, demo=controller, v2=True) as server:
+        thread = Thread(target=server.serve_forever, args=(.05,), daemon=True)
+        thread.start()
+        try:
+            with browser(root / "profile", f"http://127.0.0.1:{server.server_port}/") as page:
+                yield page, server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--shell-only", action="store_true")
+    args = parser.parse_args()
+    for width, height, suffix in ((1440, 1000, ""), (390, 844, "-mobile")):
+        with TemporaryDirectory() as folder:
+            demo = Demo(Path(folder))
+            with workspace(demo, Path(folder)) as (page, server):
+                shell(page, server, width, height)
+                if not args.shell_only:
+                    terminal(page, demo, suffix)
+                print(f"{width}×{height} synthetic workspace checks passed", flush=True)
+    if not args.shell_only:
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "synthetic.parquet"
+            write_candles([_bar(i) for i in range(60)], path)
+            history = History(path, START.date(), root)
+            with workspace(history, root) as (page, server):
+                page.command("Page.navigate", url=page.base + "#" + server.capability)
+                page.wait("document.querySelector('#content:not([hidden])')")
+                historical(page, history)
+                print("Synthetic historical prefix checks passed")
+
+
+if __name__ == "__main__":
+    main()

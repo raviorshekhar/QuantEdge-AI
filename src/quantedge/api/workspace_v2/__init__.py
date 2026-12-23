@@ -7,6 +7,10 @@ def assets():
     root = files(__package__)
     manifest = {
         "/": ("text/html", "index.html"),
+        "/panels.css": ("text/css", "panels.css"),
+        "/chart.js": ("text/javascript", "chart.js"),
+        "/panels.js": ("text/javascript", "panels.js"),
+        "/replay.js": ("text/javascript", "replay.js"),
         "/shell.css": ("text/css", "shell.css"),
         "/shell.js": ("text/javascript", "shell.js"),
     }

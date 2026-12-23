@@ -71,3 +71,38 @@ def test_observation_never_exposed_as_offline_v2():
     with local(lambda: dict(observation=True, source="hidden-data"), v2=True) as (client, _, key):
         response = client.get("/snapshot", headers={"Authorization": "Bearer " + key})
         assert response.status_code == 503 and "hidden-data" not in response.text
+
+
+def test_v2_historical_replay_never_exposes_demo_actions(tmp_path):
+    from quantedge.api.demo import START, _bar
+    from quantedge.api.history import History
+    from quantedge.market_data.parquet_store import write_candles
+
+    path = tmp_path / "synthetic.parquet"
+    write_candles([_bar(i) for i in range(16)], path)
+    replay = History(path, START.date(), tmp_path)
+    with local(replay.read, demo=replay, v2=True) as (client, origin, key):
+        client.headers.update({"Authorization": "Bearer " + key, "Origin": origin})
+        for asset in ("chart.js", "replay.js", "panels.js", "panels.css"):
+            assert client.get("/" + asset).status_code == 200
+        state = client.get("/snapshot").json()
+        assert len(state["candles"]) == 1
+        action = dict(revision=state["revision"], signal_id=None, action="ACCEPT")
+        assert client.post("/action", json=action).status_code == 400
+        assert client.post("/action", json=dict(action, action="REJECT")).status_code == 400
+        final = client.post("/action", json=dict(action, action="FINISH")).json()
+        assert len(final["series"]["15m"]) == 1
+        assert not final["signals"] and not final["trades"] and not final["depth"]
+        assert final["capital"] is final["net"] is final["opening_range"] is None
+
+
+def test_v2_failed_refresh_never_returns_prior_snapshot(tmp_path):
+    demo = Demo(tmp_path)
+    first = demo.read()
+    with local(lambda: first, v2=True) as (client, _, key):
+        client.headers["Authorization"] = "Bearer " + key
+        assert client.get("/snapshot").status_code == 200
+        first["candles"].append(first["candles"][-1])
+        failed = client.get("/snapshot")
+        assert failed.status_code == 503 and failed.text == "Snapshot unavailable"
+        assert failed.headers["Cache-Control"] == "no-store"
