@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>QuantEdge AI · Offline design studio</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="chart.js"></script><script defer src="flow.js"></script><script defer src="app.js"></script>
+</head>
+<body>
+<header><div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M28 19a11 11 0 1 0-10 10" stroke="currentColor" fill="none" stroke-width="5"/><path d="m11 20 6-6 15 15h-8l-7-7-3 2Z" fill="currentColor"/></svg>QuantEdge <em>AI</em></div>
+<nav id="concepts" aria-label="Design concepts"><a href="#terminal">A <span>Terminal</span></a><a href="#flow">B <span>Intelligence</span></a><a href="#lab">C <span>Research</span></a></nav>
+<div class="mode"><b>SYNTHETIC</b><select aria-label="Preview feed status" id="feed"><option>Offline</option><option>Live preview</option><option>Stale</option><option>Unavailable</option></select></div></header>
+<div id="shell"><nav id="rail" aria-label="Workspaces"></nav><main id="stage"></main></div>
+<dialog id="detail"><button id="close" aria-label="Close">×</button><section></section></dialog>
+</body></html>
