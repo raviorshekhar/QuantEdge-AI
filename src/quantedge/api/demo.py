@@ -200,6 +200,9 @@ class Demo:
             status = "SIMULATED" if run.at < END else "SESSION CLOSED"
             data["health"].update(status=run.health if run.unresolved else status,
                                   fresh=fresh, last_received=run.at)
+            if fresh and self.recovery != "Recovery required":
+                data["display_depth"] = [dict(bid=book.bid, ask=book.ask,
+                                              bid_qty=book.bid_qty, ask_qty=book.ask_qty)]
             if run.unresolved or self.recovery == "Recovery required":
                 data["health"].update(fresh=False, price=None)
                 data["valuation"] = None

@@ -24,7 +24,10 @@ def snapshot(run: PaperReplay) -> dict:
         health=dict(status=run.health, fresh=False, price=reported,
                     last_received=run.at, last_trade=run.last_trade),
         candles=[b.model_dump(mode="json") for b in run.bars],
-        opening_range=dict(high=opening.high, low=opening.low) if opening else None,
+        initial_capital=run.config.initial_capital,
+        currency=(run.config.economics.contracts.instrument.currency if run.config.economics else None),
+        opening_range=dict(high=opening.high, low=opening.low,
+                           start=opening.start, end=opening.end) if opening else None,
         signals=[dict(signal_id=signal.signal_id, direction=signal.direction.value,
                       generated=signal.generated_at, expires=signal.expires_at,
                       status=run.status, reason=run.reason, entry=signal.suggested_entry,
@@ -71,6 +74,7 @@ def main():
     parser.add_argument("--date", type=date.fromisoformat, help="historical date in IST")
     parser.add_argument("--state", type=Path, default=Path.home() / ".quantedge" / "offline")
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--v2", action="store_true", help="use the private offline V2 workspace")
     args = parser.parse_args()
     if bool(args.history) != bool(args.date):
         parser.error("Use --history with --date YYYY-MM-DD")
@@ -103,11 +107,11 @@ def _serve(args):
         def read():
             return snapshot(PaperReplay(args.journal))
     read()
-    serve_local(read, args.port, controller=controller, private=bool(args.journal))
+    serve_local(read, args.port, controller=controller, private=bool(args.journal), v2=args.v2)
 
 
-def serve_local(read, port, *, controller=None, private=False, start=None, finished=None):
-    with TemporaryDirectory() as temp, make_server(read, port, demo=controller, private=private) as server:
+def serve_local(read, port, *, controller=None, private=False, start=None, finished=None, v2=False):
+    with TemporaryDirectory() as temp, make_server(read, port, demo=controller, private=private, v2=v2) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         if server.capability:
             launcher = Path(temp) / "QuantEdge.html"

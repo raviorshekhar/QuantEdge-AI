@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>QuantEdge AI · Offline workspace</title>
+  <link rel="stylesheet" href="/shell.css">
+  <script defer src="/shell.js"></script>
+</head>
+<body>
+<a href="#workspace" class="skip">Skip navigation</a>
+<header class="top">
+  <button id="collapse" aria-controls="nav" aria-expanded="true" aria-label="Collapse navigation">☰</button>
+  <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M28 19a11 11 0 1 0-10 10" stroke="currentColor" fill="none" stroke-width="5"/><path d="m11 20 6-6 15 15h-8l-7-7-3 2Z" fill="currentColor"/></svg>QuantEdge <em>AI</em></div>
+  <span id="mode">OFFLINE</span><span class="local">Private workspace · Live disabled</span>
+  <time id="clock"></time>
+</header>
+<div id="shell">
+  <nav id="nav" aria-label="Workspaces"></nav>
+  <main id="workspace" tabindex="-1">
+    <section id="error" role="alert" hidden><span></span> <button id="retry">Refresh session</button></section>
+    <div class="headline"><div><h1 id="title">Terminal</h1><p id="source">Connecting to the local session…</p></div>
+      <div id="instrument"><strong id="price"></strong><span id="contract"></span></div>
+    </div>
+    <div id="content" hidden>
+      <section id="terminal" class="page">
+        <div id="health" class="card"></div>
+        <div id="columns">
+          <div id="primary"><div id="chart" class="card"></div></div>
+          <div id="divider" role="separator" aria-label="Resize terminal panels" aria-orientation="vertical" tabindex="0"></div>
+          <aside id="secondary"><div class="card" id="summary"></div></aside>
+        </div>
+      </section>
+      <section id="flow" class="page card inset" hidden>
+        <h2>QuantEdge Flow</h2><p>No relationship dataset is attached. Observing a single contract cannot establish sector relationships or capital flows.</p>
+      </section>
+      <section id="markets" class="page card inset" hidden>
+        <h2>Coverage</h2><p id="coverage"></p><p>Market breadth, sector rotation and regime data are unavailable for this session.</p>
+      </section>
+      <section id="lab" class="page card inset" hidden>
+        <h2>ORB research comparison</h2><p>Research-only replay uses an optimistic next-open model. Manual decisions are accounted for separately.</p>
+        <div id="study"></div>
+      </section>
+      <section id="edge" class="page card inset" hidden><h2>Session events</h2><div id="events"></div></section>
+      <section id="journal" class="page" hidden><div id="trades" class="card"></div></section>
+      <section id="copilot" class="page card inset" hidden>
+        <h2>Evidence available for review</h2><p>No language model is connected. Review these source records directly.</p>
+        <div id="sources"></div>
+      </section>
+    </div>
+    <footer>Local data only · No live orders or broker connection</footer>
+  </main>
+</div>
+</body>
+</html>

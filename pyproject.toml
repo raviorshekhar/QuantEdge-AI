@@ -17,3 +17,6 @@ where = ["src"]
 dev = [
     "pytest>=8.0",
 ]
+
+[tool.setuptools.package-data]
+"quantedge.api.workspace_v2" = ["*.html", "*.css", "*.js"]

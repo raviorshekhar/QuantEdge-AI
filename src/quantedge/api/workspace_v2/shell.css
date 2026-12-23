@@ -1,0 +1,67 @@
+:root{
+ color-scheme:dark;--a:#47e2c2;--g:#42dbb4;--r:#ff8190;--dim:#a4b4c9;
+ --line:#263242;--bg:#10151e;--surface:#171f2c;--side:340px;--rail:188px;
+ font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+ color:#eef3fc;background:#090d14;font-variant-numeric:tabular-nums
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body,h1,h2,p{margin:0}
+button,select{color:inherit;font:inherit;cursor:pointer;border:1px solid #304054;background:var(--surface);border-radius:7px;padding:8px 11px;font-size:13px}
+button:hover:enabled,select:hover{background:#283647}
+button:disabled,select:disabled{cursor:default;opacity:.5}
+:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.skip{position:fixed;top:-8rem;z-index:5;background:#0d121b;color:white;padding:12px}
+.skip:focus{top:0}
+.top,.brand,.navitem,.headline,#sources,.fact{display:flex;align-items:center;gap:12px}
+.top{background:#0d121b;padding:13px 20px;border-bottom:1px solid var(--line)}
+.brand{font-weight:680;font-size:20px;gap:4px;letter-spacing:-.8px}
+.brand svg{width:34px;margin-right:2px;color:var(--a)}
+.brand em{font-style:normal;color:var(--a)}
+.local,footer,p,#contract,.fact span{color:var(--dim);font-size:13px;line-height:1.55}
+#clock{margin-left:auto;font-size:13px}
+#mode{margin-left:12px;background:#302619;color:#ffd18a;border-radius:5px;padding:5px 9px;font-size:11px;font-weight:620;letter-spacing:.7px}
+#shell{display:grid;grid-template-columns:var(--rail) minmax(0,1fr)}
+#nav{padding:19px 11px;background:#0d121b;border-right:1px solid var(--line);min-height:calc(100vh - 64px)}
+.navitem{width:100%;padding:13px 12px;color:var(--dim);border:none;background:none;margin-bottom:6px}
+.navitem[aria-current]{color:var(--a);background:#16302f}
+.navitem svg{width:21px;height:21px;stroke:currentColor;stroke-linejoin:round;stroke-linecap:round;fill:none;stroke-width:1.65}
+.compact{--rail:68px}
+.compact .navitem span{display:none}
+main{min-width:0;padding:20px 24px;max-width:2050px;width:100%;margin:0 auto}
+.headline,.fact{justify-content:space-between}
+.headline{margin-bottom:16px;flex-wrap:wrap}
+h1{font-weight:625;font-size:26px;letter-spacing:-.7px}
+h2{font-weight:585;font-size:16px}
+p{margin-top:5px}
+#instrument{text-align:right}
+#price{display:block;font-size:25px;letter-spacing:-.5px}
+#contract{overflow-wrap:anywhere}
+#columns{display:grid;grid-template-columns:minmax(0,1fr) 16px var(--side);margin-top:14px}
+#divider{cursor:col-resize;touch-action:none;display:grid;place-items:center;outline-offset:-2px}
+#divider:before{content:"";border-radius:4px;background:#37465a;width:4px;height:42px}
+#divider:hover:before,#divider:focus:before{background:var(--a)}
+#primary,#secondary{min-width:0;display:grid;gap:14px;align-content:start;grid-template-columns:minmax(0,1fr)}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:12px;min-width:0;overflow:hidden}
+.inset,.fact,#health.card{padding:16px}
+.fact{border-bottom:1px solid var(--line);font-size:13px;flex-wrap:wrap;overflow-wrap:anywhere}
+.fact:last-child{border:none}
+#chart{height:clamp(415px,52vh,720px)}
+#sources{margin-top:16px;flex-wrap:wrap}
+#error{color:#ffd18a;background:#302619;padding:12px;border-radius:8px;margin-bottom:16px}
+footer{margin:20px 0;font-size:12px}
+@media(max-width:1150px){main{padding:15px}.local{display:none}:root{--rail:164px}.compact{--rail:68px}}
+@media(max-width:1050px){
+ #columns{display:flex;flex-direction:column;gap:14px}#divider{display:none}
+ #secondary{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:780px){
+ #shell{display:block}
+ #nav{min-height:0;display:flex;overflow:auto;padding:4px;border-bottom:1px solid var(--line)}
+ .navitem{flex:1;flex-direction:column;white-space:nowrap;padding:9px 7px;gap:6px;font-size:11px;margin:0}
+ .top{padding:10px 12px;gap:7px;flex-wrap:wrap}.brand{font-size:17px}.brand svg{width:26px}
+ #mode{margin-left:auto;font-size:10px}#clock{font-size:12px}
+ main{padding:14px 10px}h1{font-size:22px}#instrument{text-align:left}#price{font-size:21px}
+ #chart{height:410px}#secondary{grid-template-columns:minmax(0,1fr)}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

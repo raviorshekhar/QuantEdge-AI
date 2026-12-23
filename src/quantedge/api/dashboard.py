@@ -52,12 +52,18 @@ def _serialize(data: dict) -> bytes:
     return json.dumps(result, allow_nan=False).encode()
 
 
-def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=False) -> ThreadingHTTPServer:
+def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=False, v2=False) -> ThreadingHTTPServer:
     """Bind only IPv4 loopback. Caller owns lifecycle and supplies thread-safe data."""
     if type(port) is not int or not 0 <= port <= 65535:
         raise ValueError("Invalid dashboard port")
 
-    capability = secrets.token_urlsafe(32) if demo is not None or private else None
+    if v2:
+        from quantedge.api.display_v2 import serialize
+        from quantedge.api.workspace_v2 import assets
+        files = assets()
+    else:
+        serialize, files = _serialize, _ASSETS
+    capability = secrets.token_urlsafe(32) if demo is not None or private or v2 else None
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 5
@@ -102,13 +108,13 @@ def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=F
                 if capability is not None and not self._authorized():
                     return self._send(403, "text/plain", b"Forbidden")
                 try:
-                    body = _serialize(snapshot())
+                    body = serialize(snapshot())
                 except Exception:
                     return self._send(503, "text/plain", b"Snapshot unavailable")
                 return self._send(200, "application/json", body)
-            if self.path not in _ASSETS:
+            if self.path not in files:
                 return self._send(404, "text/plain", b"Not found")
-            mime, text = _ASSETS[self.path]
+            mime, text = files[self.path]
             self._send(200, mime, text.encode())
 
         def do_POST(self):
@@ -140,7 +146,7 @@ def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=F
                 updated = demo.apply(**payload)
                 if updated is None:
                     return self._send(409, "text/plain", b"Reload session")
-                body = _serialize(updated)
+                body = serialize(updated)
             except Exception:
                 return self._send(503, "text/plain", b"Replay unavailable")
             self._send(200, "application/json", body)
