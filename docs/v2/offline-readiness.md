@@ -1,0 +1,19 @@
+# Observation rehearsal and research prerequisites
+
+## Observation only
+
+Run `PYTHONPATH=src .venv/bin/python -B scripts/rehearse_observation.py` from the Git root. The script feeds synthetic status, snapshot, D5 and intraday responses through the real observer, worker, desk and display serializer. The first response crosses a minute boundary. It must verify only the earlier prefix and display pending coverage until the next request. The exercise also requires depth withdrawal at stale equality despite a heartbeat, no exchange book timestamp even when the last trade is current, and no actionable state. An interior REST hole covered by an I1 bar, duplicate or timeout must halt. At the deadline the response must be discarded. No historical failure is imputed to the provider by these fixtures.
+
+Live status remains **NO-GO**. Before another [supervised observation](../controlled-observation.md), verify the actual trading date, special sessions, dated NSE and Upstox contract match, instrument terms, account rights, DNS/host restriction, isolated dependency pins, generated schema, synchronized clock and private recorder storage. Generate a fresh plan digest with history on, no reconnects and no ORB. Require separate approval for the exact window, commit and digest, then local confirmation and private token entry. Preserve status and structured REST evidence across minute changes until clean cutoff. Neither earlier plan nor supervisor can be reused. The [original incident](../reconciliation-review.md) lacks sufficient evidence to identify an upstream cause.
+
+Keep the observation launcher unchanged. A future V2 observation reader must have an independent read-only manifest and contract, no replay actions, account values, questions or trial endpoints, no shared capability or state. Include instrument, status, independent receipt/envelope/trade ages, unknown book age and complete-prefix evidence. Require parity with the existing monitor on stale withdrawal, gap halt and shutdown before switching. A current envelope or recent trade cannot supply exchange book time.
+
+## Separate paper gates
+
+[Evidence checklist](../research/evidence-checklist.md) and [approval packet](../approval-packet.md) remain prerequisites. Realistic simulation requires verified point-in-time margin, dated tariff examples, lot/tick/multiplier, independent quote timestamp and sufficient displayed units, slippage research and approved budgets. Reject unmatched dates or missing coverage. No live activation follows from this rehearsal.
+
+## Blueprint v1.8 sections 9–11
+
+The blueprint requires version, timestamps, quality flags, explanatory factors, uncertainty and calibrated scoring. The research-only `prefix-direction/1` description compares last completed close against the first visible open and cumulative typical-price VWAP on a single contiguous IST date. It uses the existing indicator. Above both means upward, below both downward, otherwise mixed. This is a local directional description, not a learned regime or forecast. Late-start slices use their own open. Never treat two correlated comparisons as independent evidence. Do not display scores, rank opportunities or change eligibility without a reviewed factor study. Factor version, coverage and abstention reasons accompany every result.
+
+The expanding-fold utility follows [chronological split and gap semantics](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html) using existing Python types. Supply strictly ordered, eligible session dates and explicit train, embargo and test sizes. Exclude the final holdout before calling. Freeze parameters before testing. Purge labels crossing boundaries, align contract rolls and preserve failed experiments. Test blocks never overlap and an incomplete tail is unused. Validate stability over distinct expiry cycles, regimes and approved cost shocks. No calibration or optimization was run.
