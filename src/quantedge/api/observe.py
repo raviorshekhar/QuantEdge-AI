@@ -1,6 +1,7 @@
 """Supervised observation. Validating a plan never opens a network connection."""
 
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from getpass import getpass, GetPassWarning
 from hashlib import sha256
@@ -15,9 +16,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, mod
 
 from quantedge.api.monitor import serve_local
 from quantedge.api.observation import ObservationDesk
+from quantedge.api.reconciliation import Outcome, private_recorder
 from quantedge.market_data.observation import Observation, Observer
 from quantedge.market_data.observation_contract import verify_contract
-from quantedge.market_data.providers.network import build_transport, fetch_intraday
+from quantedge.market_data.providers.network import InvalidIntradayPayload, build_transport, fetch_intraday
 from quantedge.strategies.orb.research import MINUTE, WINDOW
 
 
@@ -84,13 +86,33 @@ def observe(plan, desk, observer, transport, stop, clock, history=fetch_intraday
                 desk.update(row)
                 if not plan.history or not row.market:
                     continue
-                minute = (clock() - plan.session_start) // MINUTE
+                started = clock()
+                minute = (started - plan.session_start) // MINUTE
                 if minute and minute != last:
                     last = minute
+                    failure = None
                     try:
-                        desk.reconcile(history(transport))
-                    except (ConnectionError, TimeoutError):
-                        desk.history_unavailable()
+                        response = history(transport)
+                    except PermissionError:
+                        failure = Outcome.DENIED
+                    except InvalidIntradayPayload:
+                        failure = Outcome.INVALID
+                    except TimeoutError:
+                        failure = Outcome.TIMEOUT
+                    except ConnectionError:
+                        failure = Outcome.UNAVAILABLE
+                    if stop.is_set() or not plan.begin <= clock() < plan.end:
+                        return
+                    if failure is None:
+                        result = desk.reconcile(response)
+                    else:
+                        result = desk.history_unavailable(started, failure)
+                        if failure == Outcome.DENIED:
+                            raise PermissionError("History authorization ended")
+                    # Never rely on browser polling or a substring in a translated display label.
+                    if result.outcome != Outcome.VERIFIED:
+                        desk.update(Observation("HALTED", result.outcome.value, clock()))
+                        return
             if row.health not in ("DISCONNECTED", "STALE") or attempt == plan.retries:
                 return
             if stop.wait(plan.retry_seconds):
@@ -138,13 +160,17 @@ def launch(plan, mapping, response_factory, token):
         max_bytes=plan.max_bytes, allow_history=plan.history)
     args = dict(mapping=mapping, start=plan.session_start, end=plan.end, timeout=timeout, clock=clock)
     observer = Observer(**args, response_factory=response_factory)
-    desk = ObservationDesk(**args, history=plan.history, cutoff=plan.orb_cutoff)
-    worker = Thread(target=observe, args=(plan, desk, observer, transport, stop, clock), daemon=True)
-
+    evidence = (private_recorder(Path.home() / ".quantedge" / "reconciliation")
+                if plan.history else nullcontext(None))
     try:
-        serve_local(desk.read, 0, private=True, start=worker.start, finished=finished)
+        with evidence as record:
+            desk = ObservationDesk(**args, history=plan.history, cutoff=plan.orb_cutoff, record=record)
+            worker = Thread(target=observe, args=(plan, desk, observer, transport, stop, clock), daemon=True)
+            try:
+                serve_local(desk.read, 0, private=True, start=worker.start, finished=finished)
+            finally:
+                stop.set()
     finally:
-        stop.set()
         transport.revoke()
 
 

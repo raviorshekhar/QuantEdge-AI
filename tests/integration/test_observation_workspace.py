@@ -1,13 +1,18 @@
 """Synthetic only. No live sockets or credentials."""
 
+from dataclasses import replace
+from datetime import timedelta, timezone
 from decimal import Decimal
+import json
 from threading import Event, Thread
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from quantedge.api.dashboard import make_server
+from quantedge.api.dashboard import _serialize, make_server
+from quantedge.api.reconciliation import Outcome, private_recorder
+from quantedge.market_data.providers.network import InvalidIntradayPayload
 from quantedge.api.demo import ID, MINUTE, START, END, SECOND, _bar
 from quantedge.api.observation import ObservationDesk
 from quantedge.market_data.live import IntradayHistory
@@ -192,3 +197,158 @@ def test_network_clock_fails_closed_before_server_poll(monkeypatch):
     monkeypatch.setattr(observe, "build_transport", build)
     monkeypatch.setattr(observe, "serve_local", local)
     observe.launch(plan, mapping, object, None)
+
+
+@pytest.mark.parametrize("omitted", [(167,), (82,), (0, 167), None, ()])
+def test_noon_retest_ambiguity_and_rest_only_coverage(omitted):
+    # Synthetic 12:03:10 IST. Multiple causes match exactly the old summary.
+    now = START + 168*MINUTE + 10*SECOND
+    app = desk(lambda: now, True)
+    app.cutoff = None
+    app.update(update(now, range(168) if omitted is None else omitted))
+    if omitted is None:
+        app.history_unavailable(now)
+    else:
+        response = replace(history(168), requested_at=now)
+        for i in reversed(omitted):
+            response.response["data"]["candles"].pop(i)
+        app.reconcile(response)
+    data = json.loads(_serialize(app.read()))
+    assert (data["health"]["status"], data["recovery"], len(data["depth"]),
+            len(data["candles"])) == ("OBSERVING", "D5_RECEIVED", 5, 168)
+    assert not data["signals"] and not data["health"]["execution_eligible"]
+    check = data["reconciliation"]
+    assert check["complete"] == data["source"].endswith("REST reconciled") == (omitted == ())
+    assert check["merged"] == 168
+    if omitted is None:
+        assert check["outcome"] == "HISTORY_UNAVAILABLE" and check["missing"] is None
+    else:
+        assert check["expected"] == 168 and check["rest_eligible"] == 168 - len(omitted)
+        assert check["missing"] == len(omitted)
+        if omitted:
+            assert check["outcome"] == "INCOMPLETE_HISTORY"
+            assert check["first_missing"] == (START + omitted[0]*MINUTE).isoformat()
+            assert check["last_missing"] == (START + omitted[-1]*MINUTE).isoformat()
+        else:
+            assert check["outcome"] == "VERIFIED"
+
+
+@pytest.mark.parametrize("early", [True, False])
+def test_request_boundary_not_response_time_and_ist_rows(early):
+    app = desk(lambda: AT + SECOND, True)
+    response = replace(history(17), requested_at=AT - timedelta(microseconds=int(early)))
+    rows = response.response["data"]["candles"]
+    rows[0][5] = 0
+    rows[0][0] = START.astimezone(timezone(timedelta(hours=5, minutes=30))).isoformat()
+    rows.extend([[at.isoformat(), *rows[0][1:]] for at in (START-MINUTE, END)])
+    rows.reverse()
+    result = app.reconcile(response)
+    assert result.outcome == Outcome.VERIFIED
+    assert result.expected == result.rest_eligible == 16 - int(early)
+    assert result.not_closed == 1 + int(early) and result.outside_session == 2
+    assert result.latest_rest_open == AT - (1 + int(early))*MINUTE
+    check = json.loads(_serialize(app.read()))["reconciliation"]
+    assert check["current_expected"] == 16 and check["complete"] is not early
+    assert ("REST pending" in app.read()["source"]) == early
+
+
+@pytest.mark.parametrize("error", [Outcome.OFF_GRID, Outcome.DUPLICATE, Outcome.NO_VOLUME,
+                                  Outcome.REVISION, Outcome.INVALID, Outcome.BINDING])
+def test_invalid_batch_clears_prior_success(error):
+    app = desk(history=True)
+    app.reconcile(history())
+    response = history()
+    rows = response.response["data"]["candles"]
+    if error == Outcome.OFF_GRID:
+        rows[0][0] = (START+SECOND).isoformat()
+    elif error == Outcome.DUPLICATE:
+        rows.append(rows[0])
+    elif error == Outcome.NO_VOLUME:
+        rows[0][5] = None
+    elif error == Outcome.REVISION:
+        rows[0][5] += 1
+    elif error == Outcome.INVALID:
+        rows.append(["sensitive-fixture"])
+    else:
+        response = replace(response, requested_at=AT+SECOND)
+    with pytest.raises(ValueError):
+        app.reconcile(response)
+    data = _serialize(app.read())
+    assert b"sensitive-fixture" not in data
+    check = json.loads(data)["reconciliation"]
+    assert check["outcome"] == error and not check["complete"] and app.verified == 0
+    assert len(app.bars) == 16
+
+
+@pytest.mark.parametrize("error,expected", [
+    (ConnectionError, Outcome.UNAVAILABLE), (TimeoutError, Outcome.TIMEOUT),
+    (InvalidIntradayPayload, Outcome.INVALID), (PermissionError, Outcome.DENIED),
+    (None, Outcome.INCOMPLETE)])
+def test_worker_stops_without_dashboard_or_retry(tmp_path, error, expected):
+    from quantedge.api.observe import observe
+    plan = SimpleNamespace(begin=START, end=END, history=True, session_start=START,
+                           retries=1, retry_seconds=0)
+    calls = []
+
+    def run(transport):
+        yield update()
+        pytest.fail("Worker continued past failed history")
+
+    def fetch(transport):
+        calls.append("get")
+        if error:
+            raise error("sensitive-fixture")
+        return history(0)
+
+    folder = tmp_path / "checks"
+    app = desk(history=True)
+    with private_recorder(folder) as app.record:
+        observe(plan, app, SimpleNamespace(run=run), SimpleNamespace(revoke=lambda: calls.append("stop")),
+                Event(), lambda: AT, history=fetch)
+    assert calls == ["get", "stop"]
+    file, = folder.iterdir()
+    assert file.stat().st_mode & 0o777 == 0o600 and folder.stat().st_mode & 0o777 == 0o700
+    assert "sensitive-fixture" not in file.read_text()
+    assert json.loads(file.read_text())["outcome"] == expected
+    data = json.loads(_serialize(app.read()))
+    assert not data["depth"] and not data["signals"] and not data["reconciliation"]["complete"]
+    assert data["health"]["status"] == ("AUTH_REQUIRED" if error == PermissionError else "HALTED")
+
+
+def test_evidence_failure_never_inherits_verified_status(tmp_path):
+    folder = tmp_path / "unsafe"
+    folder.symlink_to(tmp_path)
+    with pytest.raises(OSError):
+        with private_recorder(folder):
+            pytest.fail("Accepted symlink")
+    app = desk(history=True)
+    app.reconcile(history())
+
+    def deny(check):
+        raise PermissionError("sensitive-fixture")
+
+    app.record = deny
+    with pytest.raises(RuntimeError, match="Evidence write failed"):
+        app.reconcile(history())
+    data = _serialize(app.read())
+    assert b"sensitive-fixture" not in data and app.verified == 0
+    assert json.loads(data)["reconciliation"]["outcome"] == "EVIDENCE_WRITE_FAILED"
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_worker_discards_response_at_window_end(timeout):
+    from quantedge.api.observe import observe
+    plan = SimpleNamespace(begin=START, end=END, history=True, session_start=START, retries=0)
+    times = [AT]
+    app = desk(lambda: times[0], True)
+    wire = SimpleNamespace(revoke=Event().set)
+
+    def fetch(transport):
+        times[0] = END
+        if timeout:
+            raise TimeoutError
+        return history()
+
+    observe(plan, app, SimpleNamespace(run=lambda _: iter([update()])), wire,
+            Event(), lambda: times[0], history=fetch)
+    assert app.read()["health"]["status"] == "CLOSED" and app.last_check is None

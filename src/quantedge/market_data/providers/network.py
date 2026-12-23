@@ -201,10 +201,15 @@ def build_transport(*, instrument_key: str, allowed_host: str, timeout: timedelt
         wire._check(generation)
         start = _utc(clock())
         path = "/v3/historical-candle/intraday/" + quote(instrument_key, safe="") + "/minutes/1"
-        payload = _get(path, token, remaining, max_bytes)
+        try:
+            payload = _get(path, token, remaining, max_bytes)
+            map_upstox_candles(payload, instrument_key)
+        except TimeoutError:
+            return IntradayTimeout("Intraday request timed out")
+        except (ValueError, TypeError, ArithmeticError, AttributeError, KeyError):
+            return InvalidIntradayPayload("Invalid intraday candles")
         remaining()
         wire._check(generation)
-        map_upstox_candles(payload, instrument_key)
         return IntradayHistory(instrument_key, "1m", start, payload)
 
     if allow_history:
@@ -212,8 +217,20 @@ def build_transport(*, instrument_key: str, allowed_host: str, timeout: timedelt
     return transport
 
 
+class IntradayTimeout(TimeoutError, ConnectionError):
+    """Preserve the existing connection error contract for callers."""
+
+
+class InvalidIntradayPayload(ConnectionError):
+    """Response received but unable to decode provider candles."""
+
+
 def fetch_intraday(transport: RestrictedTransport) -> IntradayHistory:
     """Explicit opt-in. The consumer must still validate session and completed prefix."""
     if not hasattr(transport, "_history"):
         raise PermissionError("Intraday history disabled")
-    return transport._wire._io(transport._history)
+    # Pass only sanitized failure categories through the generic provider I/O wrapper.
+    history = transport._wire._io(transport._history)
+    if isinstance(history, (IntradayTimeout, InvalidIntradayPayload)):
+        raise history
+    return history

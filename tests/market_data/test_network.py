@@ -294,3 +294,16 @@ def test_discovery_http_error_never_follows_redirect(monkeypatch):
     with pytest.raises(discover_host.DiscoveryError, match="^HTTP_302$") as failure:
         discover_host.discover(SecretStr("fixture"))
     assert failure.value.__context__ is None
+
+
+@pytest.mark.parametrize("error,expected", [
+    (TimeoutError, network.IntradayTimeout), (ValueError, network.InvalidIntradayPayload)])
+def test_history_failure_category_without_provider_exception(monkeypatch, error, expected):
+    def fail(*args):
+        raise error("sensitive-fixture")
+
+    monkeypatch.setattr(network, "_get", fail)
+    with pytest.raises(expected) as info:
+        network.fetch_intraday(build(allow_history=True))
+    assert isinstance(info.value, ConnectionError)
+    assert info.value.__context__ is None and "sensitive-fixture" not in str(info.value)

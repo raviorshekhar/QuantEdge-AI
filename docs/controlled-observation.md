@@ -167,9 +167,27 @@ If explicitly enabled, the [intraday GET](https://upstox.com/developer/api-docum
 uses the identical key and one-minute interval. It runs once on the first
 accepted update per elapsed session minute, including a late start. It shares
 the worker with the socket so slow requests may cause staleness. Only bars
-closed by request start count. Missing REST evidence suppresses ORB until
-reconciled, revisions halt processing. No calls occur beyond the test window
+closed by request start count. The supervised worker immediately halts and revokes the
+transport on unavailable, incomplete, conflicting or invalid history.
+It does not wait for dashboard polling or retry a failed history check. No calls occur beyond the test window
 to retrieve a final bar. An outage or missing last update may leave it absent.
+
+## History diagnostics
+
+With history enabled the launcher creates a private 0600 JSONL file under
+`~/.quantedge/reconciliation/` (0700). Check storage permissions before
+connecting. The recorder writes timestamps, outcome codes and counts only.
+A storage failure blocks verification. There is no raw response capture.
+A response or failure at or after the window end can be discarded without
+a final record. Keep the separate sanitized supervisor timeline.
+
+Use the private snapshot's `reconciliation` object. Compare `expected` and
+`rest_eligible` at request start, then `missing`, first and last missing
+opens and rejected-row times when available. Null means unknown. `merged`
+includes stream bars and cannot establish REST completeness. A VERIFIED
+request can have `complete=false` if another minute closed while the request
+was in flight. Hold the new minute pending the next scheduled check.
+See the [noon incident review](reconciliation-review.md).
 
 ## Synthetic browser evidence
 

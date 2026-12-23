@@ -231,3 +231,15 @@ or order data. No execution was enabled.
 and failed closed at the session evidence check. Revalidate the public master
 pair and clock on 23 December, confirm account data rights and require a new
 validated digest and separate authorization before a WebSocket connection.
+
+## 23 December 2026 · Noon observation investigation
+
+The manual test reached D5 and halted on failed history verification.
+[Incident review and authorization timeline](reconciliation-review.md)
+records the evidence hashes and limits of attribution. Original private
+files remain unchanged. The worker now enforces a terminal history check
+and persists sanitized outcomes. Independent QA and security reviews
+identified a serialization error and evidence handling issues in the draft.
+Corrected and retested. 66 focused and 802 total tests passed along with
+three isolated synthetic probes. No authenticated market connection during
+the investigation. A new supervised plan and approval are required.

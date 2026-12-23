@@ -15,6 +15,9 @@ _FIELDS = {
     "valuation": "price unrealized source fresh as_of",
     "health": "status last_received last_trade price fresh trade_stale market quote_age envelope execution_eligible update_age_ms envelope_age_ms trade_age_ms",
     "depth": "bid bid_qty ask ask_qty",
+    "reconciliation": ("outcome requested_at checked_at expected rest_eligible merged missing "
+                       "first_missing last_missing latest_rest_open outside_session not_closed "
+                       "offending_open current_expected current_merged complete"),
     "opening_range": "high low",
     "position": "direction quantity entry stop target risk opened margin planned costs estimate",
     "candles": "instrument_id timestamp open high low close",
