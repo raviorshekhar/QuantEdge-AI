@@ -1,6 +1,6 @@
 """Private, in-memory observation projection. No trading or journal callbacks."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from threading import Lock
 from time import monotonic
 
@@ -18,7 +18,16 @@ class _InvalidMinute(ValueError):
 
 
 class ObservationDesk:
-    def __init__(self, *, mapping, start, end, cutoff, timeout, clock, history, synthetic=False, record=None):
+    def __init__(self, *, mapping, start, end, cutoff, timeout, clock, history, synthetic=False,
+                 record=None, pending_timeout: timedelta | None = None):
+        if pending_timeout is not None and (not history or not isinstance(pending_timeout, timedelta)
+                                            or pending_timeout <= timedelta(0)):
+            raise ValueError("Pending coverage requires history and a positive deadline")
+        self.pending_timeout = pending_timeout
+        self.stream_minutes = set()
+        self.pending = None
+        self.terminal = False
+        self.watch_deadline = None
         self.mapping, self.start, self.end = mapping, start, end
         self.clock, self.timeout, self.cutoff = clock, timeout, cutoff
         self.history, self.synthetic = history, synthetic
@@ -51,19 +60,58 @@ class ObservationDesk:
         self.bars.update(batch)
         return batch
 
+    def _expired(self, now):
+        # Called under the desk lock, including by the supervisor during silence.
+        if self.terminal:
+            return True
+        if self.pending and now >= self.pending.pending_deadline:
+            self._finish(HistoryCheck(
+                Outcome.OVERDUE, None, now, merged=len(self.bars),
+                pending_open=self.pending.pending_open, pending_deadline=self.pending.pending_deadline,
+                verified_through=self.pending.verified_through))
+            return True
+        return False
+
+    def must_stop(self, now):
+        # The independent transport guard cannot wait for disk I/O under the lock.
+        limit = self.watch_deadline
+        return self.terminal or (limit is not None and now >= limit)
+
+    def expired(self, now):
+        with self.lock:
+            return self._expired(now)
+
+    def _halt(self, reason):
+        self.terminal = True
+        self.latest = None
+        self.status, self.reason = "HALTED", reason
+
     def _finish(self, result):
         # Persist before publishing. A failed batch must never inherit a prior verification.
         self.verified = 0
         self.issue = Outcome.WRITE_FAILED.value
         self.last_check = None
+        if result.outcome == Outcome.PENDING and self.watch_deadline is None:
+            self.watch_deadline = result.pending_deadline
         if self.record:
             try:
                 self.record(result)
             except (OSError, ValueError):
                 self.last_check = HistoryCheck(Outcome.WRITE_FAILED, result.requested_at,
                                                result.checked_at, merged=len(self.bars))
+                self._halt(self.issue)
                 raise RuntimeError("Evidence write failed") from None
+        successful = result.outcome in (Outcome.VERIFIED, Outcome.PENDING)
+        # A slow durable write must not clear a deadline that elapsed during fsync.
+        if successful and self.pending and self._expired(self.clock()):
+            return self.last_check
         self.last_check = result
+        self.pending = result if result.outcome == Outcome.PENDING else None
+        if self.pending and self._expired(self.clock()):
+            return self.last_check
+        self.watch_deadline = self.pending.pending_deadline if self.pending else None
+        if self.pending_timeout and not successful:
+            self._halt(result.outcome.value)
         if result.outcome == Outcome.VERIFIED:
             self.verified = result.expected
             self.issue = None
@@ -74,10 +122,14 @@ class ObservationDesk:
     def reconcile(self, history):
         with self.lock:
             checked = self.clock()
+            if self._expired(checked):
+                return self.last_check
             at = history.requested_at if isinstance(history, IntradayHistory) else None
             if (not self.history or at is None or history.instrument_key != self.mapping.provider_instrument_id
                     or history.timeframe != "1m" or not isinstance(at, datetime)
-                    or at.utcoffset() is None or not self.start <= at <= checked):
+                    or at.utcoffset() is None or not self.start <= at <= checked
+                    or (self.pending_timeout and self.last_check and self.last_check.requested_at
+                        and at < self.last_check.requested_at)):
                 self._finish(HistoryCheck(Outcome.BINDING, None, checked, merged=len(self.bars)))
                 raise ValueError("Incorrect intraday binding")
             expected = (min(at, self.end) - self.start) // MINUTE
@@ -96,8 +148,24 @@ class ObservationDesk:
             required = (self.start + i * MINUTE for i in range(expected))
             gaps = [minute for minute in required if minute not in batch]
             outside = sum(not self.start <= b.open_time < self.end for b in bars)
+            outcome = Outcome.INCOMPLETE if gaps else Outcome.VERIFIED
+            through = self.start + expected * MINUTE
+            pending_open = deadline = None
+            if (self.pending_timeout and gaps == [through - MINUTE]
+                    and gaps[0] in self.stream_minutes and self.verified < expected):
+                pending_open = gaps[0]
+                deadline = through + self.pending_timeout
+                outcome = Outcome.OVERDUE if checked >= deadline else Outcome.PENDING
+            # A late response cannot clear an older outstanding deadline.
+            if self.pending_timeout and self._expired(self.clock()):
+                return self.last_check
             return self._finish(HistoryCheck(
-                Outcome.INCOMPLETE if gaps else Outcome.VERIFIED, at, checked, expected,
+                outcome, at, checked, expected,
+                pending_open=pending_open, pending_deadline=deadline,
+                verified_through=(gaps[0] if gaps else through) if self.start in batch else None,
+                sent_at=history.sent_at, headers_at=history.headers_at, body_at=history.body_at,
+                elapsed_us=history.elapsed_us, server_date=history.server_date,
+                cache_age_seconds=history.cache_age_seconds,
                 rest_eligible=len(batch), merged=len(self.bars), missing=len(gaps),
                 first_missing=gaps[0] if gaps else None, last_missing=gaps[-1] if gaps else None,
                 latest_rest_open=max(batch, default=None), outside_session=outside,
@@ -105,10 +173,15 @@ class ObservationDesk:
 
     def history_unavailable(self, at=None, outcome=Outcome.UNAVAILABLE):
         with self.lock:
-            return self._finish(HistoryCheck(outcome, at, self.clock(), merged=len(self.bars)))
+            now = self.clock()
+            if self._expired(now):
+                return self.last_check
+            return self._finish(HistoryCheck(outcome, at, now, merged=len(self.bars)))
 
     def update(self, row):
         with self.lock:
+            if self.terminal or (self.pending and self._expired(self.clock())):
+                return
             self.status, self.reason = row.health, row.reason
             self.received = row.received_at
             if row.health != "OBSERVING":
@@ -117,7 +190,9 @@ class ObservationDesk:
                 trade = row.market.trade_at
                 if trade and self.trade and trade < self.trade:
                     raise ValueError("Last trade clock reversed")
-                self._merge(row.market.candles, row.envelope_at)
+                batch = self._merge(row.market.candles, row.envelope_at)
+                if self.pending_timeout:
+                    self.stream_minutes.update(batch)
                 self.last_update = monotonic()
                 self.latest = row
                 self.trade = trade or self.trade
@@ -125,6 +200,7 @@ class ObservationDesk:
     def read(self):
         with self.lock:
             now = self.clock()
+            self._expired(now)
             row = self.latest
             status, reason = self.status, self.reason
             elapsed = monotonic() - self.last_update if row else None

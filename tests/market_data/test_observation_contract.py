@@ -138,3 +138,28 @@ def test_publication_schedule_must_fit_and_change_digest(evidence, tmp_path):
     with pytest.raises(ValueError):
         check(history=True, history_delay_ms=2000, begin=data["session_start"],
               end="2026-11-03T09:16:02+05:30")
+
+
+@pytest.mark.parametrize("overrides", [
+    {"history": False}, {"retries": 1}, {"orb_cutoff": "2026-11-03T10:01:00+05:30"},
+    {"history_pending_timeout_ms": 62000}, {"history_pending_timeout_ms": 600000},
+    {"history_pending_timeout_ms": True}, {"history_pending_timeout_ms": "90000"},
+])
+def test_bounded_policy_requires_explicit_observation_only_plan(evidence, overrides):
+    from quantedge.api.observe import Plan
+    fixture = dict(make_plan(evidence), history=True, history_delay_ms=2000)
+    assert Plan.model_validate_json(json.dumps(fixture)).history_pending_timeout_ms is None
+    fixture["history_pending_timeout_ms"] = 90000
+    assert Plan.model_validate_json(json.dumps(fixture)).history_pending_timeout_ms == 90000
+    with pytest.raises(ValueError):
+        Plan.model_validate_json(json.dumps(fixture | overrides))
+
+
+def test_observation_display_requires_separate_read_only_plan(evidence):
+    from quantedge.api.observe import Plan
+    original = make_plan(evidence)
+    assert not Plan.model_validate_json(json.dumps(original)).observation_v2
+    for overrides in [{}, {"history": True, "orb_cutoff": "2026-11-03T10:01:00+05:30"}]:
+        with pytest.raises(ValueError):
+            Plan.model_validate_json(json.dumps(dict(original, observation_v2=True) | overrides))
+    assert Plan.model_validate_json(json.dumps(dict(original, observation_v2=True, history=True))).observation_v2

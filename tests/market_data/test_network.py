@@ -341,3 +341,24 @@ def test_history_slot_expires_during_tls_without_sending(endpoint, monkeypatch):
     now[0] += timedelta(seconds=2)
     network.fetch_intraday(transport, window=(now[0], NOW+timedelta(minutes=1)))
     assert len([call for call in calls if "intraday" in call]) == 1
+
+
+@pytest.mark.parametrize("age,date,expected", [
+    ("12", "Wed, 18 Nov 2026 04:00:00 GMT", (12, NOW)),
+    ("0", "private-fixture", (0, None)),
+    ("-1", "Wed, 18 Nov 2026 04:00:00 GMT", (None, NOW)),
+    ("123456789012345", "", (None, None)),
+])
+def test_scheduled_rest_records_only_typed_cache_evidence(endpoint, age, date, expected):
+    fake, _ = endpoint
+    fake.data = HISTORY
+    fake.headers["Age"] = age
+    fake.headers["Date"] = date
+    fake.headers["Set-Cookie"] = "private-fixture"
+    result = network.fetch_intraday(build(allow_history=True), window=(NOW, NOW+timedelta(seconds=1)))
+    assert (result.cache_age_seconds, result.server_date) == expected
+    assert result.sent_at == result.headers_at == result.body_at == NOW
+    assert result.elapsed_us >= 0 and "private-fixture" not in repr(result)
+    fake.headers["Age"] = "2"
+    fake.headers["Date"] = "Wed, 18 Nov 2026 04:00:00 GMT"
+    assert network._cache_metadata(fake.headers) == (None, None)

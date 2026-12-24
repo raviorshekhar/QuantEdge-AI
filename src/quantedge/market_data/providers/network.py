@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta
+from email.utils import format_datetime, parsedate_to_datetime
 from http.client import HTTPSConnection
 import json
 from logging import Logger
@@ -28,7 +29,22 @@ def _tls():
     return context
 
 
-def _get(path, token, remaining, limit, *, check_status=None, before_send=None):
+def _cache_metadata(headers):
+    # Parse only single, canonical values. Never retain free-form response headers.
+    ages = headers.get_all("Age") or []
+    dates = headers.get_all("Date") or []
+    age = int(ages[0]) if len(ages) == 1 and re.fullmatch("[0-9]{1,10}", ages[0]) else None
+    if len(dates) == 1 and len(dates[0]) == 29:
+        try:
+            stamp = parsedate_to_datetime(dates[0])
+            if format_datetime(stamp, usegmt=True) == dates[0]:
+                return age, stamp
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return age, None
+
+
+def _get(path, token, remaining, limit, *, check_status=None, before_send=None, timing=None):
     deadline = monotonic() + remaining()
 
     def budget():
@@ -60,6 +76,8 @@ def _get(path, token, remaining, limit, *, check_status=None, before_send=None):
             "Authorization": "Bearer " + token.get_secret_value()})
         stream.settimeout(budget())
         with conn.getresponse() as response:
+            if timing is not None:
+                timing("headers_at", response.headers)
             if check_status is not None:
                 check_status(response.status)
             if response.status in (401, 403):
@@ -74,6 +92,8 @@ def _get(path, token, remaining, limit, *, check_status=None, before_send=None):
                 if not chunk:
                     break
                 data.extend(chunk)
+            if timing is not None:
+                timing("body_at")
             budget()
             if len(data) > limit:
                 raise ConnectionError
@@ -206,13 +226,24 @@ def build_transport(*, instrument_key: str, allowed_host: str, timeout: timedelt
             return HistoryWindowElapsed("Outside scheduled intraday slot")
         path = "/v3/historical-candle/intraday/" + quote(instrument_key, safe="") + "/minutes/1"
 
+        metrics = {}
+        origin = monotonic()
+
+        def timing(field, headers=None):
+            metrics[field] = _utc(clock())
+            if headers is not None:
+                metrics["cache_age_seconds"], metrics["server_date"] = _cache_metadata(headers)
+            if field == "body_at":
+                metrics["elapsed_us"] = int((monotonic() - origin) * 1_000_000)
+
         def check_slot():
             # DNS and TLS can consume the remaining fraction of this minute.
-            if not window[0] <= _utc(clock()) < window[1]:
+            timing("sent_at")
+            if not window[0] <= metrics["sent_at"] < window[1]:
                 raise HistoryWindowElapsed
 
         try:
-            options = {"before_send": check_slot} if window is not None else {}
+            options = {"before_send": check_slot, "timing": timing} if window is not None else {}
             payload = _get(path, token, remaining, max_bytes, **options)
             map_upstox_candles(payload, instrument_key)
         except HistoryWindowElapsed:
@@ -223,7 +254,7 @@ def build_transport(*, instrument_key: str, allowed_host: str, timeout: timedelt
             return InvalidIntradayPayload("Invalid intraday candles")
         remaining()
         wire._check(generation)
-        return IntradayHistory(instrument_key, "1m", start, payload)
+        return IntradayHistory(instrument_key, "1m", start, payload, **metrics)
 
     if allow_history:
         transport._history = history

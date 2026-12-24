@@ -13,6 +13,8 @@ from contextlib import contextmanager
 class Outcome(StrEnum):
     WRITE_FAILED = "EVIDENCE_WRITE_FAILED"
     VERIFIED = "VERIFIED"
+    PENDING = "PENDING_HISTORY"
+    OVERDUE = "HISTORY_OVERDUE"
     INCOMPLETE = "INCOMPLETE_HISTORY"
     UNAVAILABLE = "HISTORY_UNAVAILABLE"
     TIMEOUT = "HISTORY_TIMEOUT"
@@ -40,6 +42,17 @@ class HistoryCheck:
     outside_session: int | None = None
     not_closed: int | None = None
     offending_open: datetime | None = None
+    pending_open: datetime | None = None
+    pending_deadline: datetime | None = None
+    verified_through: datetime | None = None
+
+    # Private transport diagnostics only. No raw URLs, headers or market payload.
+    sent_at: datetime | None = None
+    headers_at: datetime | None = None
+    body_at: datetime | None = None
+    cache_age_seconds: int | None = None
+    server_date: datetime | None = None
+    elapsed_us: int | None = None
 
     def fields(self):
         values = asdict(self)

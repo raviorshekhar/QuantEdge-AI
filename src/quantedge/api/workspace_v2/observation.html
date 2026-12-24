@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>QuantEdge AI · Market observation</title>
+  <link rel="stylesheet" href="/shell.css">
+  <link rel="stylesheet" href="/observation.css">
+  <script defer src="/chart.js"></script>
+  <script defer src="/observation.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M28 19a11 11 0 1 0-10 10" stroke="currentColor" fill="none" stroke-width="5"/><path d="m11 20 6-6 15 15h-8l-7-7-3 2Z" fill="currentColor"/></svg>QuantEdge <em>AI</em></div>
+  <span id="mode">READ ONLY</span><time id="clock"></time>
+</header>
+<main>
+  <div class="headline">
+    <div><h1>Market observation</h1><p id="contract">Waiting for data</p></div>
+    <div id="instrument"><span id="priceLabel">Last trade</span><strong id="price">—</strong>
+      <p>Order book age unknown · Execution disabled</p></div>
+  </div>
+  <p id="error" role="alert" hidden>Dashboard disconnected. Market values withdrawn.</p>
+  <section id="summary" aria-label="Feed health" class="card">
+    <div><span>Feed</span><strong id="status" role="status">Waiting</strong></div>
+    <div><span>Reconciliation</span><strong id="coverage" role="status">Waiting</strong></div>
+    <div><span>Update age</span><strong id="update">—</strong></div>
+    <div><span>Envelope age</span><strong id="envelope">—</strong></div>
+    <div><span>Trade age</span><strong id="trade">—</strong></div>
+  </section>
+  <div id="layout">
+    <section class="card"><div class="inset"><h2>Completed candles</h2>
+      <p id="verified">Chart limited to REST verified minutes</p></div>
+      <div id="chart"></div>
+    </section>
+    <aside id="secondary">
+      <section class="card inset"><h2>Market depth · D5</h2><p>Displayed quantities · Read only</p>
+        <table aria-label="Market depth"><thead><tr><th>Qty</th><th>Bid</th><th>Ask</th><th>Qty</th></tr></thead><tbody id="depth"></tbody></table>
+        <p id="empty">No depth available</p>
+      </section>
+      <section class="card inset"><h2>Candle verification</h2>
+        <dl>
+          <dt>Current expected</dt><dd id="expected">—</dd>
+          <dt>REST at last check</dt><dd id="rest">—</dd>
+          <dt>Merged minutes</dt><dd id="merged">—</dd>
+          <dt>Check time · IST</dt><dd id="checked">—</dd>
+          <dt>Missing open · IST</dt><dd id="missing">—</dd>
+          <dt>Deadline · IST</dt><dd id="deadline">—</dd>
+        </dl>
+        <p id="note"></p>
+      </section>
+    </aside>
+  </div>
+</main>
+<footer>Private workspace · No signals, paper execution or orders</footer>
+</body>
+</html>

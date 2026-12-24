@@ -43,6 +43,8 @@ class Plan(BaseModel):
     history: bool
     # Omission preserves existing plans. Positive offsets need a newly approved digest.
     history_delay_ms: int = Field(default=0, ge=0, lt=60_000)
+    observation_v2: bool = False
+    history_pending_timeout_ms: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def validate_window(self):
@@ -61,6 +63,15 @@ class Plan(BaseModel):
             first = start + minute * MINUTE + timedelta(milliseconds=self.history_delay_ms)
             if not self.history or first >= self.end:
                 raise ValueError("No eligible delayed intraday check in this window")
+        if self.observation_v2 and (not self.history or self.orb_cutoff is not None):
+            raise ValueError("Read-only V2 requires verified history and disabled annotations")
+        budget = self.history_pending_timeout_ms
+        if budget is not None:
+            if not self.history or self.orb_cutoff is not None or self.retries:
+                raise ValueError("Pending policy requires a single read-only observation with history")
+            # One GET per minute. Leave room for the next scheduled check.
+            if not 60_000 + self.history_delay_ms < budget < (self.end - self.begin) // timedelta(milliseconds=1):
+                raise ValueError("Pending deadline must allow another check within the observation duration")
         cutoff = self.orb_cutoff
         if cutoff and (not start + WINDOW + MINUTE < cutoff <= end or cutoff.second
                        or cutoff.microsecond or cutoff.utcoffset() != start.utcoffset()):
@@ -94,6 +105,8 @@ def observe(plan, desk, observer, transport, stop, clock, history=None):
                 if stop.is_set() or not plan.begin <= clock() < plan.end:
                     return
                 desk.update(row)
+                if desk.expired(clock()):
+                    return
                 if not plan.history or not row.market:
                     continue
                 started = clock()
@@ -131,7 +144,7 @@ def observe(plan, desk, observer, transport, stop, clock, history=None):
                         if failure == Outcome.DENIED:
                             raise PermissionError("History authorization ended")
                     # Never rely on browser polling or a substring in a translated display label.
-                    if result.outcome != Outcome.VERIFIED:
+                    if result.outcome not in (Outcome.VERIFIED, Outcome.PENDING):
                         desk.update(Observation("HALTED", result.outcome.value, clock()))
                         return
             if row.health not in ("DISCONNECTED", "STALE") or attempt == plan.retries:
@@ -157,12 +170,15 @@ def launch(plan, mapping, response_factory, token):
     deadline = origin + (plan.end - now).total_seconds()
     stop = Event()
 
+    desk = None
+
     def guarded_clock():
         current = clock()
         tick = monotonic()
         drift = (current - now).total_seconds() - (tick - origin)
         if (stop.is_set() or tick >= deadline or not plan.begin <= current < plan.end
-                or abs(drift) * 1000 >= plan.clock_tolerance_ms):
+                or abs(drift) * 1000 >= plan.clock_tolerance_ms
+                or (desk is not None and desk.must_stop(current))):
             stop.set()
             raise PermissionError("Observation window or clock guard failed")
         return current
@@ -185,12 +201,19 @@ def launch(plan, mapping, response_factory, token):
                 if plan.history else nullcontext(None))
     try:
         with evidence as record:
-            desk = ObservationDesk(**args, history=plan.history, cutoff=plan.orb_cutoff, record=record)
+            budget = getattr(plan, "history_pending_timeout_ms", None)
+            desk = ObservationDesk(**args, history=plan.history, cutoff=plan.orb_cutoff, record=record,
+                                   pending_timeout=timedelta(milliseconds=budget) if budget else None)
             worker = Thread(target=observe, args=(plan, desk, observer, transport, stop, clock), daemon=True)
             try:
-                serve_local(desk.read, 0, private=True, start=worker.start, finished=finished)
+                serve_local(desk.read, 0, private=True, start=worker.start, finished=finished,
+                            observation_v2=getattr(plan, "observation_v2", False))
             finally:
                 stop.set()
+                current = clock()
+                if desk.must_stop(current):
+                    transport.revoke()
+                    desk.expired(current)
     finally:
         transport.revoke()
 

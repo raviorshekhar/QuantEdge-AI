@@ -178,10 +178,11 @@ immediately. Heartbeats do not trigger a request. If TLS setup runs past
 the current slot, skip the unsent GET. The next eligible minute checks
 the full prefix. During pending coverage require `complete=false` even
 when the last completed check shows VERIFIED. No new retry is authorized.
-The GET runs on
-the same worker as the socket so slow requests may cause staleness. Only bars
-closed by request start count. The supervised worker immediately halts and revokes the
-transport on unavailable, incomplete, conflicting or invalid history.
+The GET runs on the same worker as the socket so slow requests may cause staleness. Only bars
+closed by request start count. By default the worker immediately halts and
+revokes the transport on unavailable, incomplete, conflicting or invalid
+history. The optional [bounded observation policy](observation-reliability.md)
+allows one narrowly defined pending interval with an approved deadline.
 It does not wait for dashboard polling or retry a failed history check. No calls occur beyond the test window
 to retrieve a final bar. An outage or missing last update may leave it absent.
 
@@ -189,7 +190,8 @@ to retrieve a final bar. An outage or missing last update may leave it absent.
 
 With history enabled the launcher creates a private 0600 JSONL file under
 `~/.quantedge/reconciliation/` (0700). Check storage permissions before
-connecting. The recorder writes timestamps, outcome codes and counts only.
+connecting. The recorder writes timestamps, outcome codes, counts, elapsed
+microseconds and bounded numeric cache age when supplied.
 A storage failure blocks verification. There is no raw response capture.
 A response or failure at or after the window end can be discarded without
 a final record. Keep the separate sanitized supervisor timeline.

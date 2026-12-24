@@ -17,7 +17,7 @@ _FIELDS = {
     "depth": "bid bid_qty ask ask_qty",
     "reconciliation": ("outcome requested_at checked_at expected rest_eligible merged missing "
                        "first_missing last_missing latest_rest_open outside_session not_closed "
-                       "offending_open request_offset_us current_expected current_merged complete"),
+                       "offending_open request_offset_us pending_open pending_deadline verified_through current_expected current_merged complete"),
     "opening_range": "high low",
     "position": "direction quantity entry stop target risk opened margin planned costs estimate",
     "candles": "instrument_id timestamp open high low close",
@@ -52,12 +52,18 @@ def _serialize(data: dict) -> bytes:
     return json.dumps(result, allow_nan=False).encode()
 
 
-def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=False, v2=False) -> ThreadingHTTPServer:
+def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=False, v2=False,
+                observation_v2=False) -> ThreadingHTTPServer:
     """Bind only IPv4 loopback. Caller owns lifecycle and supplies thread-safe data."""
     if type(port) is not int or not 0 <= port <= 65535:
         raise ValueError("Invalid dashboard port")
 
-    if v2:
+    if observation_v2:
+        if v2 or demo is not None or private is not True:
+            raise ValueError("Observation requires a dedicated private server")
+        from quantedge.api.observation_v2 import assets, serialize
+        files = assets()
+    elif v2:
         from quantedge.api.display_v2 import serialize
         from quantedge.api.workspace_v2 import assets
         files = assets()

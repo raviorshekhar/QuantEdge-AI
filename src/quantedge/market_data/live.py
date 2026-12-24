@@ -67,6 +67,12 @@ class IntradayHistory:
     timeframe: str
     requested_at: datetime
     response: dict
+    sent_at: datetime | None = None
+    headers_at: datetime | None = None
+    body_at: datetime | None = None
+    cache_age_seconds: int | None = None
+    server_date: datetime | None = None
+    elapsed_us: int | None = None
 
 
 class UpstoxLiveFeed:

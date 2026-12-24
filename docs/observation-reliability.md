@@ -1,0 +1,47 @@
+# Observation reliability · offline checkpoint
+
+24 December 2026. [Incident investigation](reconciliation-investigation-20261224.md) and [operator controls](controlled-observation.md).
+
+## Local demo
+
+From the repository root with the existing Python 3.12 environment, run
+
+```sh
+PYTHONPATH=src .venv/bin/python -B scripts/demo_observation_v2.py
+```
+
+Open the temporary launcher printed locally and choose **Open private QuantEdge workspace**. Reopen the launcher if you refresh. Stop with Ctrl+C. Do not share the launcher. This cycles through independent synthetic pending, verified, stale and overdue snapshots every eight seconds. It uses neither a credential nor an external provider. The synthetic countdown is a fixture, not elapsed live time.
+
+[Desktop](verification/v2/observation.png) · [Mobile](verification/v2/observation-mobile.png)
+
+V2 observation has a dedicated asset list, a private loopback capability and a separate serializer. It exposes no action, analysis, model or journal routes. Price, D5 indications and their different ages remain separate from REST coverage. The chart uses only contiguous REST-verified minutes. Book age remains unknown and execution is always disabled. V1 and the existing V2 offline replay remain available.
+
+## Opt-in policy
+
+Both new options are off in legacy plans. Changing a plan requires a fresh digest and supervised approval.
+
+- `observation_v2` selects the read-only observation display. Requires history on and annotations off.
+- `history_pending_timeout_ms` is an optional integer measured from the missing candle's close. Requires history, zero retries and no ORB cutoff. It must exceed one minute plus the configured request offset and fit inside the window. Omit for immediate failure on any REST gap.
+- Never extend the window to obtain another check. At most one scheduled GET per minute. Keep the original response cutoff at request start. This change adds no retry, cache bypass or new endpoint.
+
+Only a single trailing REST gap with explicit stream coverage is eligible. The REST prefix must agree with all overlapping stored bars. A pending candle stays off the verified chart and blocks analytics. The next normal request must independently cover the old gap. Only a distinct new trailing omission can then receive another deadline. Deadline equality, late evidence writes, regressions, revisions, interior gaps, duplicate bars and failed checks fail closed. The supervisor and transport check the deadline independently of browser requests. A pending interval at cutoff is inconclusive.
+
+The private recorder stores local pre-send, headers and body-read times, monotonic duration from before connection setup through body read, and optional parsed HTTP Date and Age. Invalid or duplicate metadata is omitted as a measurement. No raw headers or payloads are retained. These are client measurements. Never infer exchange time or guaranteed publication latency from them.
+
+## Next decision
+
+For one supervised five-minute diagnostic, consider a deadline of 82 seconds after the missing close. The engineering budget combines one scheduled minute, the previously tested two-second offset, one ten-second market-update allowance and one ten-second request allowance. The wait can end earlier on a failed next check, stale feed or cutoff. This proposal is unapproved and provides no provider SLA. The 90-second synthetic test value is confined to fixtures.
+
+Before connecting, prepare a new one-use supervisor for the V2 serialized shape. The previous supervisor expects top-level candles and rejects pending outcomes. Verify the instrument and mode, use series[1m] for the verified chart and current_merged for coverage, require execution disabled, check each pending deadline and retain an independent hard cutoff. Rehearse the actual supervisor against synthetic snapshots first. Reconfirm dated masters, session calendar, isolated runtime, clock, host and approved digest. Require local confirmation and hidden entry. Do not reuse expired authorizations.
+
+Success requires sustained fresh observations across minute transitions, proof that each pending interval was independently covered, no unresolved gap at cutoff, no execution paths and clean shutdown. Unresolved publication timing needs additional supervised evidence. Account economics remain a [separate gate](financial-coverage.md).
+
+## Verification record
+
+185 focused checks and 945 complete tests passed. Independent QA reproduced both incident timings with synthetic prices and exercised failure at deadline equality, delayed disk writes, prior REST regression, duplicate and conflicting bars, stale data and late responses. The isolated observer runtime imported the V2 renderer and loaded its five assets. Chrome exercised synthetic desktop and mobile observation, depth withdrawal, changing prices, chart timeframe and zoom, existing replay controls and historical prefix isolation. No authenticated transport was opened.
+
+```sh
+.venv/bin/python -B -m pytest -p no:cacheprovider -q
+PYTHONPATH=src .venv/bin/python -B scripts/verify_observation_v2.py
+PYTHONPATH=src .venv/bin/python -B scripts/verify_workspace_v2.py
+```

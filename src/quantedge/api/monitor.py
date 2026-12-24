@@ -118,8 +118,10 @@ def _serve(args):
     serve_local(read, args.port, controller=controller, private=bool(args.journal), v2=args.v2)
 
 
-def serve_local(read, port, *, controller=None, private=False, start=None, finished=None, v2=False):
-    with TemporaryDirectory() as temp, make_server(read, port, demo=controller, private=private, v2=v2) as server:
+def serve_local(read, port, *, controller=None, private=False, start=None, finished=None, v2=False,
+                observation_v2=False):
+    with TemporaryDirectory() as temp, make_server(
+            read, port, demo=controller, private=private, v2=v2, observation_v2=observation_v2) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         if server.capability:
             launcher = Path(temp) / "QuantEdge.html"

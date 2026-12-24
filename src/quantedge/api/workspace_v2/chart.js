@@ -19,7 +19,11 @@
   };
   const instances = new WeakMap();
 
-  window.createChart = element => {
+  window.createChart = (element, {observation=false}={}) => {
+    const labels = observation ? {
+      observation:'Observation · REST verified candles',
+      synthetic_observation:'Synthetic · REST verified candles'
+    } : modes;
     instances.get(element)?.();
     const root = document.createElement('div');
     Object.assign(root.style, {
@@ -121,6 +125,11 @@
     }));
     const orb = button('ORB','Toggle opening range', () => {shading=!shading; draw()});
     const lines = button('Levels','Toggle entry, stop and target', () => {levels=!levels; draw()});
+    if (observation) {
+      orb.remove();
+      lines.remove();
+      shading = levels = false;
+    }
     button('−','Zoom out',() => zoom(1.3));
     button('+','Zoom in',() => zoom(.75));
     button('↺','Reset view',reset);
@@ -134,7 +143,7 @@
     }
     function update(snapshot) {
       if (!alive) return;
-      latest = snapshot?.schema_version===2 && Object.hasOwn(modes,snapshot.mode) ? snapshot : null;
+      latest = snapshot?.schema_version===2 && Object.hasOwn(labels,snapshot.mode) ? snapshot : null;
       const input = latest?.series?.[frame] || [];
       const signal = latest?.signals?.at(-1);
       planned = !latest?.position && ['PENDING','ACCEPTED'].includes(signal?.status);
@@ -192,7 +201,7 @@
       const frameMs=parseInt(frame,10)*60000;
       const atTail = start+count===bars.length;
       const active = levels && count && (atTail || bars[start+count-1].at+frameMs>=levelTime) ? tags : [];
-      const details = [latest ? modes[latest.mode] : 'Unavailable', frame, 'IST'];
+      const details = [latest ? labels[latest.mode] : 'Unavailable', frame, 'IST'];
       if (shading && range) details.push('ORB '+range.low+' – '+range.high);
       if (active.length) {
         details.push(planned ? 'Planned levels' : 'Position levels');
