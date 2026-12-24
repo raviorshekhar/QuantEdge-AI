@@ -45,3 +45,11 @@ Success requires sustained fresh observations across minute transitions, proof t
 PYTHONPATH=src .venv/bin/python -B scripts/verify_observation_v2.py
 PYTHONPATH=src .venv/bin/python -B scripts/verify_workspace_v2.py
 ```
+
+## Supervisor handoff and local startup
+
+The reusable `quantedge.api.observation_guard.inspect_snapshot` now validates the V2 shape. Call it on each decoded private snapshot with the approved Plan, verified mapping and current aware clock. Keep its production mode default. The synthetic flag is for tests only. Stop on any failure. Record only returned diagnostic counts and codes. Check time, window and independent alarm outside this helper as well, including when there is no response.
+
+A local test measured a 35.007-second reverse lookup of the literal loopback address. This could exceed the private launcher startup limit before a feed starts. The server now binds 127.0.0.1 directly and publishes the actual bound port without hostname resolution. This is independent of the two historical REST gaps. The authentication, capability, origin, content policy and private launcher restrictions are unchanged.
+
+Final follow-up verification passed 17 supervisor and loopback tests and 962 complete tests. Local V2 server creation took 0.0722 seconds in one measured run. Synthetic desktop and mobile Chrome observation passed again.

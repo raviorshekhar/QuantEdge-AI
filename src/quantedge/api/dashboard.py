@@ -6,6 +6,7 @@ from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 
 from quantedge.api.view import _ASSETS
 
@@ -50,6 +51,14 @@ def _serialize(data: dict) -> bytes:
         else:
             result[key] = None
     return json.dumps(result, allow_nan=False).encode()
+
+
+class _LoopbackServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer normally reverse-resolves even a literal loopback address.
+        # The private launcher requires only the bound IPv4 address and port.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
 
 def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=False, v2=False,
@@ -189,6 +198,6 @@ def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=F
                 return self._send(503, "text/plain", b"Evidence unavailable")
             self._send(200, "application/json", body)
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = _LoopbackServer(("127.0.0.1", port), Handler)
     server.capability = capability
     return server
