@@ -19,7 +19,9 @@ from quantedge.api.observation import ObservationDesk
 from quantedge.api.reconciliation import Outcome, private_recorder
 from quantedge.market_data.observation import Observation, Observer
 from quantedge.market_data.observation_contract import verify_contract
-from quantedge.market_data.providers.network import InvalidIntradayPayload, build_transport, fetch_intraday
+from quantedge.market_data.providers.network import (
+    HistoryWindowElapsed, InvalidIntradayPayload, build_transport, fetch_intraday,
+)
 from quantedge.strategies.orb.research import MINUTE, WINDOW
 
 
@@ -39,6 +41,8 @@ class Plan(BaseModel):
     retries: int = Field(ge=0)
     retry_seconds: float = Field(gt=0)
     history: bool
+    # Omission preserves existing plans. Positive offsets need a newly approved digest.
+    history_delay_ms: int = Field(default=0, ge=0, lt=60_000)
 
     @model_validator(mode="after")
     def validate_window(self):
@@ -52,6 +56,11 @@ class Plan(BaseModel):
             for d in (start, self.begin, self.end, end)
         ) or any(t.second or t.microsecond for t in (start, end)):
             raise ValueError("Specify one IST session on minute boundaries")
+        if self.history_delay_ms:
+            minute = max(1, (self.begin - start) // MINUTE)
+            first = start + minute * MINUTE + timedelta(milliseconds=self.history_delay_ms)
+            if not self.history or first >= self.end:
+                raise ValueError("No eligible delayed intraday check in this window")
         cutoff = self.orb_cutoff
         if cutoff and (not start + WINDOW + MINUTE < cutoff <= end or cutoff.second
                        or cutoff.microsecond or cutoff.utcoffset() != start.utcoffset()):
@@ -73,9 +82,10 @@ def load_plan(path):
     return plan, mapping, sha256(raw).hexdigest()
 
 
-def observe(plan, desk, observer, transport, stop, clock, history=fetch_intraday):
+def observe(plan, desk, observer, transport, stop, clock, history=None):
     """One worker owns the transport. REST opt-in is limited to once per minute."""
     last = None
+    delay = timedelta(milliseconds=getattr(plan, "history_delay_ms", 0))
     try:
         for attempt in range(plan.retries + 1):
             if stop.is_set() or not plan.begin <= clock() < plan.end:
@@ -87,12 +97,23 @@ def observe(plan, desk, observer, transport, stop, clock, history=fetch_intraday
                 if not plan.history or not row.market:
                     continue
                 started = clock()
-                minute = (started - plan.session_start) // MINUTE
-                if minute and minute != last:
+                if stop.is_set() or not plan.begin <= started < plan.end:
+                    return
+                # Keep processing D5 without sleeping or spending the single GET early.
+                minute, elapsed = divmod(started - plan.session_start, MINUTE)
+                if minute > 0 and elapsed >= delay and (last is None or minute > last):
                     last = minute
                     failure = None
                     try:
-                        response = history(transport)
+                        if history is None:
+                            boundary = plan.session_start + minute * MINUTE
+                            response = fetch_intraday(
+                                transport, window=(boundary + delay, min(boundary + MINUTE, plan.end)))
+                        else:
+                            response = history(transport)
+                    except HistoryWindowElapsed:
+                        # Dispatch crossed a boundary. No GET was sent.
+                        continue
                     except PermissionError:
                         failure = Outcome.DENIED
                     except InvalidIntradayPayload:

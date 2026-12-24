@@ -164,9 +164,22 @@ prefix from session open. Signals are retrospective close-confirmed research
 annotations, never actionable recommendations.
 
 If explicitly enabled, the [intraday GET](https://upstox.com/developer/api-documentation/v3/get-intra-day-candle-data/)
-uses the identical key and one-minute interval. It runs once on the first
-accepted update per elapsed session minute, including a late start. It shares
-the worker with the socket so slow requests may cause staleness. Only bars
+uses the identical key and one-minute interval. For the next diagnostic after
+the [24 December incident](reconciliation-review.md#24-december-2026--latest-minute-absent-from-rest),
+include an explicitly approved positive `history_delay_ms` in the private plan
+and obtain new approval for the digest and build. This integer must be below
+60000 and leave an eligible request within the window. Legacy plans omit it
+or specify zero for immediate dispatch. Never reuse an expired plan.
+
+The worker continues processing depth. It schedules at most one GET per
+elapsed session minute on the first accepted market update at or after the
+offset from the minute boundary. Late starts beyond the offset qualify
+immediately. Heartbeats do not trigger a request. If TLS setup runs past
+the current slot, skip the unsent GET. The next eligible minute checks
+the full prefix. During pending coverage require `complete=false` even
+when the last completed check shows VERIFIED. No new retry is authorized.
+The GET runs on
+the same worker as the socket so slow requests may cause staleness. Only bars
 closed by request start count. The supervised worker immediately halts and revokes the
 transport on unavailable, incomplete, conflicting or invalid history.
 It does not wait for dashboard polling or retry a failed history check. No calls occur beyond the test window

@@ -352,3 +352,122 @@ def test_worker_discards_response_at_window_end(timeout):
     observe(plan, app, SimpleNamespace(run=lambda _: iter([update()])), wire,
             Event(), lambda: times[0], history=fetch)
     assert app.read()["health"]["status"] == "CLOSED" and app.last_check is None
+
+
+@pytest.mark.parametrize("delay_ms,missing", [(0, True), (2000, False), (2000, True)])
+def test_minute_publication_race(delay_ms, missing):
+    """Dec 24 timing and counts only. Synthetic prices and hypothetical publication."""
+    from quantedge.api.observe import observe
+    boundary = START + 7*MINUTE
+    first = boundary - timedelta(seconds=10, microseconds=444441)
+    early = boundary + timedelta(microseconds=372972)
+    due = boundary + 2*SECOND
+    now = [first]
+    app = desk(lambda: now[0], True)
+    checks, calls = [], []
+    app.record = checks.append
+    plan = SimpleNamespace(begin=START, end=END, history=True, session_start=START,
+                           retries=0, history_delay_ms=delay_ms)
+    wire = SimpleNamespace(revoke=lambda: calls.append("stop"))
+
+    def run(_):
+        yield update(first, range(6))
+        assert app.read()["reconciliation"]["complete"]
+        now[0] = early
+        yield update(early, [6])
+        assert delay_ms and calls == [first]
+        pending = json.loads(_serialize(app.read()))
+        assert pending["reconciliation"]["current_merged"] == 7
+        assert not pending["reconciliation"]["complete"]
+        assert pending["health"]["execution_eligible"] is False
+        assert pending["depth"] and not pending["signals"]
+        now[0] = due - timedelta(microseconds=1)
+        yield update(now[0], [])
+        assert calls == [first]
+        now[0] = due
+        yield update(due, [])
+        assert not missing
+        now[0] += SECOND
+        yield update(now[0], [])
+
+    def fetch(_):
+        at = now[0]
+        calls.append(at)
+        now[0] += timedelta(microseconds=50585)
+        return replace(history(6 if at < due or missing else 7), requested_at=at)
+
+    observe(plan, app, SimpleNamespace(run=run), wire, Event(), lambda: now[0], history=fetch)
+    assert calls == [first, due if delay_ms else early, "stop"]
+    initial, final = checks
+    assert initial.outcome == Outcome.VERIFIED and initial.expected == 6
+    assert final.expected == final.merged == 7
+    assert final.fields()["request_offset_us"] == (delay_ms * 1000 if delay_ms else 372972)
+    if missing:
+        assert final.first_missing == boundary - MINUTE and final.missing == 1
+        assert final.outcome == Outcome.INCOMPLETE and not app.read()["depth"]
+        assert app.read()["health"]["status"] == "HALTED"
+    else:
+        assert app.status == "OBSERVING"
+        assert final.outcome == Outcome.VERIFIED and final.rest_eligible == 7
+        assert app.read()["reconciliation"]["complete"]
+
+
+def test_delayed_worker_dispatch_rollover_and_stop(monkeypatch):
+    from quantedge.api import observe
+    now = [AT]
+    app = desk(lambda: now[0], True)
+    stop = Event()
+    slots = []
+    plan = SimpleNamespace(session_start=START, begin=AT, end=AT+MINUTE+3*SECOND,
+                           retries=0, history=True, history_delay_ms=2000)
+
+    def fetch(_, *, window):
+        slots.append(window)
+        if len(slots) == 1:
+            now[0] = AT+MINUTE
+            raise observe.HistoryWindowElapsed
+        return replace(history(17), requested_at=now[0])
+
+    def run(_):
+        for at in [AT, AT+2*SECOND, AT+MINUTE, AT+MINUTE+2*SECOND]:
+            now[0] = at
+            yield update(at, range((at-START)//MINUTE))
+        stop.set()
+        yield update(now[0], [])
+
+    monkeypatch.setattr(observe, "fetch_intraday", fetch)
+    revoked = Event()
+    observe.observe(plan, app, SimpleNamespace(run=run), SimpleNamespace(revoke=revoked.set),
+                    stop, lambda: now[0])
+    assert slots == [(AT+2*SECOND, AT+MINUTE), (AT+MINUTE+2*SECOND, plan.end)]
+    assert revoked.is_set() and app.verified == 17 and app.status == "OBSERVING"
+
+
+@pytest.mark.parametrize("finish", ["stop", "deadline", "stale"])
+def test_pending_delay_never_blocks_health_or_shutdown(finish):
+    from quantedge.api.observe import observe
+    now = [AT]
+    app = desk(lambda: now[0], True)
+    stop, revoked = Event(), Event()
+    plan = SimpleNamespace(session_start=START, begin=AT, end=AT+MINUTE, retries=0,
+                           history=True, history_delay_ms=10000)
+
+    def run(_):
+        yield update()
+        now[0] = AT+5*SECOND
+        data = app.read()
+        assert data["health"]["status"] == "STALE" and not data["depth"]
+        assert not data["reconciliation"]["complete"] and not data.get("signals")
+        if finish == "stop":
+            stop.set()
+        elif finish == "deadline":
+            now[0] = plan.end
+        else:
+            yield Observation("STALE", "STREAM_TIMEOUT", now[0])
+            return
+        yield update(now[0], [])
+
+    observe(plan, app, SimpleNamespace(run=run), SimpleNamespace(revoke=revoked.set), stop,
+            lambda: now[0], history=lambda _: pytest.fail("No GET while pending"))
+    assert revoked.is_set() and app.last_check is None
+    assert app.status == ("STALE" if finish == "stale" else "OBSERVING")

@@ -44,6 +44,9 @@ class HistoryCheck:
     def fields(self):
         values = asdict(self)
         values["outcome"] = self.outcome.value
+        if self.requested_at and self.expected:
+            # Session minutes start at :00. Report dispatch offset, never infer publication time.
+            values["request_offset_us"] = self.requested_at.second * 1_000_000 + self.requested_at.microsecond
         return {key: value.isoformat() if isinstance(value, datetime) else value
                 for key, value in values.items()}
 

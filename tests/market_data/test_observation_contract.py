@@ -110,3 +110,31 @@ def test_reject_unsafe_test_plans(evidence, invalid):
     from quantedge.api.observe import Plan
     with pytest.raises(ValueError):
         Plan.model_validate_json(json.dumps(make_plan(evidence) | invalid))
+
+
+@pytest.mark.parametrize("delay", [True, -1, 60000, 1.5, "2000", None])
+def test_reject_invalid_publication_delay(evidence, delay):
+    from quantedge.api.observe import Plan
+    data = dict(make_plan(evidence), history=True, history_delay_ms=delay)
+    with pytest.raises(ValueError):
+        Plan.model_validate_json(json.dumps(data))
+
+
+def test_publication_schedule_must_fit_and_change_digest(evidence, tmp_path):
+    from quantedge.api.observe import load_plan
+    path = tmp_path / "plan.json"
+    data = make_plan(evidence)
+    def check(**settings):
+        path.write_text(json.dumps(data | settings))
+        return load_plan(path)
+    legacy, _, original = check(history=True)
+    delayed, _, changed = check(history=True, history_delay_ms=2000)
+    assert legacy.history_delay_ms == 0 and delayed.history_delay_ms == 2000
+    assert original != changed
+    with pytest.raises(ValueError):
+        check(history_delay_ms=2000)
+    with pytest.raises(ValueError):
+        check(history=True, history_delay_ms=2000, end="2026-11-03T10:00:02+05:30")
+    with pytest.raises(ValueError):
+        check(history=True, history_delay_ms=2000, begin=data["session_start"],
+              end="2026-11-03T09:16:02+05:30")

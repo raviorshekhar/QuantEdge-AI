@@ -307,3 +307,37 @@ def test_history_failure_category_without_provider_exception(monkeypatch, error,
         network.fetch_intraday(build(allow_history=True))
     assert isinstance(info.value, ConnectionError)
     assert info.value.__context__ is None and "sensitive-fixture" not in str(info.value)
+
+
+def test_history_dispatch_requires_current_slot(endpoint):
+    fake, calls = endpoint
+    fake.data = HISTORY
+    transport = build(allow_history=True)
+    tick = timedelta(microseconds=1)
+    for window in [(NOW-tick, NOW), (NOW+tick, NOW+2*tick)]:
+        with pytest.raises(network.HistoryWindowElapsed):
+            network.fetch_intraday(transport, window=window)
+        assert calls == []
+    result = network.fetch_intraday(transport, window=(NOW, NOW+tick))
+    assert result.requested_at == NOW
+    assert len([call for call in calls if "intraday" in call]) == 1
+
+
+def test_history_slot_expires_during_tls_without_sending(endpoint, monkeypatch):
+    fake, calls = endpoint
+    now = [NOW]
+    end = NOW + timedelta(milliseconds=50)
+
+    def rollover(self):
+        self.sock = self
+        now[0] = max(now[0], end)
+
+    monkeypatch.setattr(fake, "connect", rollover)
+    transport = build(allow_history=True, clock=lambda: now[0])
+    with pytest.raises(network.HistoryWindowElapsed):
+        network.fetch_intraday(transport, window=(NOW, end))
+    assert calls == ["closed"]
+    fake.data = HISTORY
+    now[0] += timedelta(seconds=2)
+    network.fetch_intraday(transport, window=(now[0], NOW+timedelta(minutes=1)))
+    assert len([call for call in calls if "intraday" in call]) == 1

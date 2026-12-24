@@ -28,7 +28,7 @@ def _tls():
     return context
 
 
-def _get(path, token, remaining, limit, *, check_status=None):
+def _get(path, token, remaining, limit, *, check_status=None, before_send=None):
     deadline = monotonic() + remaining()
 
     def budget():
@@ -53,6 +53,8 @@ def _get(path, token, remaining, limit, *, check_status=None):
         watchdog.daemon = True
         watchdog.start()
         stream.settimeout(budget())
+        if before_send is not None:
+            before_send()
         conn.request("GET", path, headers={
             "Accept": "application/json", "Accept-Encoding": "identity",
             "Authorization": "Bearer " + token.get_secret_value()})
@@ -195,15 +197,26 @@ def build_transport(*, instrument_key: str, allowed_host: str, timeout: timedelt
     transport._wire.renew(expiry)
     remaining()
 
-    def history():
+    def history(window):
         wire = transport._wire
         generation = wire._generation
         wire._check(generation)
         start = _utc(clock())
+        if window is not None and not window[0] <= start < window[1]:
+            return HistoryWindowElapsed("Outside scheduled intraday slot")
         path = "/v3/historical-candle/intraday/" + quote(instrument_key, safe="") + "/minutes/1"
+
+        def check_slot():
+            # DNS and TLS can consume the remaining fraction of this minute.
+            if not window[0] <= _utc(clock()) < window[1]:
+                raise HistoryWindowElapsed
+
         try:
-            payload = _get(path, token, remaining, max_bytes)
+            options = {"before_send": check_slot} if window is not None else {}
+            payload = _get(path, token, remaining, max_bytes, **options)
             map_upstox_candles(payload, instrument_key)
+        except HistoryWindowElapsed:
+            return HistoryWindowElapsed("Intraday slot elapsed before GET")
         except TimeoutError:
             return IntradayTimeout("Intraday request timed out")
         except (ValueError, TypeError, ArithmeticError, AttributeError, KeyError):
@@ -217,6 +230,10 @@ def build_transport(*, instrument_key: str, allowed_host: str, timeout: timedelt
     return transport
 
 
+class HistoryWindowElapsed(Exception):
+    """The scheduled minute changed before dispatch. No request was made."""
+
+
 class IntradayTimeout(TimeoutError, ConnectionError):
     """Preserve the existing connection error contract for callers."""
 
@@ -225,12 +242,13 @@ class InvalidIntradayPayload(ConnectionError):
     """Response received but unable to decode provider candles."""
 
 
-def fetch_intraday(transport: RestrictedTransport) -> IntradayHistory:
+def fetch_intraday(transport: RestrictedTransport, *,
+                   window: tuple[datetime, datetime] | None = None) -> IntradayHistory:
     """Explicit opt-in. The consumer must still validate session and completed prefix."""
     if not hasattr(transport, "_history"):
         raise PermissionError("Intraday history disabled")
     # Pass only sanitized failure categories through the generic provider I/O wrapper.
-    history = transport._wire._io(transport._history)
-    if isinstance(history, (IntradayTimeout, InvalidIntradayPayload)):
+    history = transport._wire._io(lambda: transport._history(window))
+    if isinstance(history, (IntradayTimeout, InvalidIntradayPayload, HistoryWindowElapsed)):
         raise history
     return history

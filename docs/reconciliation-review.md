@@ -73,3 +73,38 @@ Require local confirmation and private token entry. Keep reconnection, ORB
 signals and all execution off. Require D5, independent REST verification on
 each scheduled check, no conflicting candles and a clean deadline stop for
 acceptance. Preserve the first failure and stop if any gate fails.
+
+## 24 December 2026 · latest minute absent from REST
+
+The supervised 09:21–09:26 IST window superseded 09:30. Build `f84e162`
+used plan `bc4423842f39652e38a271dedf273f07695c719847ebb20701c7b9a0f1404b93`.
+No retries, execution or ORB signals. Preserve both sanitized files outside Git.
+
+| IST | Verified evidence |
+|---|---|
+| 09:21:49.555559 | Initial request. Six expected and six eligible REST minutes. |
+| 09:22:00.372972 | First check in the next minute started 372,972 microseconds after the boundary. |
+| 09:22:00.423557 | HTTP 200 response checked. Seven merged minutes, six eligible REST minutes. Only 09:21–09:22 missing from REST. Latest REST open 09:20. No outside-session or unclosed rows. |
+| 09:22:01.171 | Supervisor ended after INCOMPLETE_HISTORY. |
+
+Diagnostics SHA-256 `8fa23bf6ef614b9d6bece846867664132d28910e71196a7465e27f41b18736de`.
+Reconciliation SHA-256 `ac2c97e5e5cb7f2b05a61add28c152c24a823e95af91fa7403aa52164c548495`.
+
+The worker spent its single GET immediately after rollover. The stream
+covered a REST omission. The independent completeness check correctly
+halted. One sample cannot establish provider publication latency, distinguish
+a persistent omission from temporary lag or explain the previous day's incident.
+
+The [revised schedule](controlled-observation.md) defers the initial GET
+without sleeping or adding calls. The cutoff remains request start, before
+TLS. The diagnostic request_offset_us measures that local offset only.
+The transport checks again before sending. A missing minute after the
+delay still halts immediately. The fixture uses a hypothetical 2000 ms
+offset to exercise equality, recovery and persistent omission. This is
+neither an SLA nor an approved live setting.
+
+For a separately approved retest, record the new plan and build, check
+the first and successive minute transitions, compare expected and eligible
+counts, require complete coverage after each scheduled check and verify
+shutdown at the deadline. Any unresolved prefix at shutdown is inconclusive.
+Keep exchange book freshness unknown and all execution disabled.
