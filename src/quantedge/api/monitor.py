@@ -19,7 +19,11 @@ def snapshot(run: PaperReplay) -> dict:
     reported = run.price if run.health in ("RECORDED", "REPLAY") else None
     if reported is None and last and run.health == "REPLAY":
         reported = last.close
+    risk = trade.accounting.risk if trade else None
     return dict(
+        closed_risk=dict(planned=risk.plan.price_risk_amount, filled=risk.filled_risk_amount,
+                         net_r=trade.realized_net_r, stop=risk.effective_stop,
+                         target=risk.effective_target) if risk else None,
         source="Offline paper replay · " + run.config.instrument_id,
         health=dict(status=run.health, fresh=False, price=reported,
                     last_received=run.at, last_trade=run.last_trade),
@@ -105,7 +109,11 @@ def _serve(args):
                         health=dict(status="SAMPLE", price=bars[-1].close, fresh=False))
     else:
         def read():
-            return snapshot(PaperReplay(args.journal))
+            run = PaperReplay(args.journal)
+            data = snapshot(run)
+            if args.v2:
+                data["events"] = run.recovered_events()
+            return data
     read()
     serve_local(read, args.port, controller=controller, private=bool(args.journal), v2=args.v2)
 

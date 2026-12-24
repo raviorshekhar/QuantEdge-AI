@@ -11,6 +11,10 @@ def assets():
         "/chart.js": ("text/javascript", "chart.js"),
         "/panels.js": ("text/javascript", "panels.js"),
         "/replay.js": ("text/javascript", "replay.js"),
+        "/lab.js": ("text/javascript", "lab.js"),
+        "/lab.css": ("text/css", "lab.css"),
+        "/reports.js": ("text/javascript", "reports.js"),
+        "/reports.css": ("text/css", "reports.css"),
         "/shell.css": ("text/css", "shell.css"),
         "/shell.js": ("text/javascript", "shell.js"),
     }

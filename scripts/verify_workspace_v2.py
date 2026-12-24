@@ -96,6 +96,16 @@ class Browser:
         self.command("Input.dispatchMouseEvent", type="mouseReleased", x=x+drag, y=y, button="left", clickCount=1)
         time.sleep(.12)
 
+    def fill(self, selector, value):
+        target = f'document.querySelector({json.dumps(selector)})'
+        self.wait(f"{target}?.getClientRects().length && !{target}.disabled")
+        assert self.js(f"""(()=>{{
+            const input={target};
+            input.value={json.dumps(value)};
+            for(const name of ['input','change']) input.dispatchEvent(new Event(name,{{bubbles:true}}));
+            return input.value === {json.dumps(value)};
+        }})()"""), selector
+
     def check(self):
         assert self.js("document.documentElement.scrollWidth <= innerWidth"), "Page overflow"
         assert self.js("document.querySelector('#error').hidden"), "Unexpected error panel"
@@ -151,6 +161,37 @@ def shell(page, server, width, height):
         page.click(f"#nav button[data-page={key}]")
         page.wait(f"!document.querySelector('#{key}').hidden")
         page.check()
+
+
+def analysis_views(page, suffix):
+    for name, value in (("buy", "200"), ("sell", "200"), ("slippage", "1")):
+        page.fill("#lab-" + name, value)
+    page.click("#lab-run")
+    page.wait("document.querySelector('#lab-result')?.innerText.includes('400')")
+    page.click("#lab-drawdown")
+    drawdown = page.js("document.querySelector('#lab-result svg').outerHTML")
+    page.click("#lab-equity")
+    assert drawdown != page.js("document.querySelector('#lab-result svg').outerHTML")
+    page.capture("study" + suffix)
+
+    page.click("#nav button[data-page=edge]")
+    page.wait("document.querySelectorAll('#forwards tr:has(td)').length === 4")
+    assert page.js("document.querySelector('#excursions').innerText.includes('MFE')")
+    page.capture("edge" + suffix)
+
+    page.click("#nav button[data-page=markets]")
+    page.wait("/UPWARD|DOWNWARD|MIXED/i.test(document.querySelector('#regime')?.innerText)")
+    page.check()
+    page.click("#nav button[data-page=copilot]")
+    page.fill("#ask-question", "What is my net P&L?")
+    page.click("#ask-send")
+    page.wait("document.querySelector('#answers article')?.innerText.includes('340')")
+    assert page.js("!!document.querySelector('#answers article :is(a,button)')")
+    page.fill("#ask-question", "Predict tomorrow's price.")
+    page.click("#ask-send")
+    page.wait("document.querySelectorAll('#answers article').length === 2 && "
+              "document.querySelector('#answers').innerText.includes('No supported evidence')")
+    page.capture("copilot" + suffix)
 
 
 def terminal(page, demo, suffix):
@@ -209,7 +250,13 @@ def terminal(page, demo, suffix):
     assert len(demo.read()["trades"]) == 1
     page.click("#nav button[data-page=lab]")
     assert page.js("document.querySelector('#study').textContent.includes('Maximum drawdown')")
+    closed = demo.read()
+    analysis_views(page, suffix)
+    assert closed == demo.read(), "Analysis must not mutate the synthetic replay"
     page.click("#nav button[data-page=journal]")
+    page.fill("#filter-side", "SHORT")
+    page.wait("!document.querySelector('#trades details')?.getClientRects().length")
+    page.click("#clear-filters")
     page.click("#trades details summary")
     assert page.js("document.querySelector('#trades details').open")
     page.capture("journal" + suffix)

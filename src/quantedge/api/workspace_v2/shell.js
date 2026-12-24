@@ -135,9 +135,22 @@ function render(d) {
   facts('events',d.events.length?d.events.slice().reverse().map(e=>[
     time.format(new Date(e.at))+' IST', [e.type,e.reason].filter(Boolean).join(' · ')
   ]):[['Signal timeline','No events supplied']]);
-  $('sources').replaceChildren(...['terminal','edge','journal','lab'].map(id=>
-    button(pages[id][0],()=>navigate(id))));
+  renderLab(d, query);
+  renderReports(d, query, navigate);
   controls.render(d);
+}
+async function query(route, payload) {
+  if (!snapshot || !['ask','study'].includes(route)) throw Error('Unavailable');
+  const id = snapshot.evidence_id;
+  const response = await fetch('/'+route,{
+    method:'POST',cache:'no-store',credentials:'omit',redirect:'error',
+    headers:{Authorization:'Bearer '+capability,'Content-Type':'application/json'},
+    body:JSON.stringify({...payload,evidence_id:id}),signal:AbortSignal.timeout(15000)
+  });
+  if (!response.ok) throw Error('Refresh required');
+  const outcome = await response.json();
+  if (outcome.evidence_id !== id || snapshot?.evidence_id !== id) throw Error('Stale evidence');
+  return outcome.result;
 }
 async function request(action=null) {
   if (busy || (action && !interactive())) return false;
@@ -158,8 +171,7 @@ async function request(action=null) {
     const next=await response.json();
     validate(next);
     // A paused session may be advanced from a second tab. Refresh, never retry a decision.
-    if (action || !interactive() || snapshot.revision !== next.revision ||
-        snapshot.recovery !== next.recovery) render(next);
+    if (action || snapshot?.evidence_id !== next.evidence_id) render(next);
     return true;
   } catch (error) {
     snapshot=null;
@@ -173,6 +185,8 @@ async function request(action=null) {
     $('source').textContent='Session unavailable';
     for (const key of ['price','contract','clock']) $(key).textContent='';
     controls.clear();
+    renderReports(null);
+    renderLab(null);
     return false;
   } finally {
     busy=false;

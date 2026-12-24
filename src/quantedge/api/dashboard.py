@@ -119,18 +119,24 @@ def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=F
 
         def do_POST(self):
             self.close_connection = True
-            if demo is None or self.path != "/action":
+            analysis = v2 and self.path in ("/study", "/ask")
+            if not analysis and (demo is None or self.path != "/action"):
                 return self._send(404, "text/plain", b"Not found")
             if not self._same_origin(mutation=True) or not self._authorized():
                 return self._send(403, "text/plain", b"Forbidden")
+            limit = 4096 if analysis else 512
             lengths = self.headers.get_all("Content-Length") or []
             if (self.headers.get_all("Content-Type") != ["application/json"]
                     or "Transfer-Encoding" in self.headers or len(lengths) != 1
                     or not lengths[0].isascii() or not lengths[0].isdecimal()
-                    or len(lengths[0]) > 4 or not 0 < int(lengths[0]) <= 512):
+                    or len(lengths[0]) > 4 or not 0 < int(lengths[0]) <= limit):
                 return self._send(400, "text/plain", b"Invalid request")
             try:
                 pairs = json.loads(self.rfile.read(int(lengths[0])).decode(), object_pairs_hook=tuple)
+                if analysis:
+                    if not isinstance(pairs, tuple) or len(dict(pairs)) != len(pairs):
+                        raise ValueError
+                    return self._analysis(dict(pairs))
                 if not isinstance(pairs, tuple) or len(pairs) != 3:
                     raise ValueError
                 payload = dict(pairs)
@@ -149,6 +155,32 @@ def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=F
                 body = serialize(updated)
             except Exception:
                 return self._send(503, "text/plain", b"Replay unavailable")
+            self._send(200, "application/json", body)
+
+        def _analysis(self, payload):
+            # No client-supplied snapshot, paths, tool names or journal writes.
+            ask = self.path == "/ask"
+            fields = {"question"} if ask else {"buy", "sell", "slippage"}
+            if set(payload) != fields | {"evidence_id"} or any(type(v) is not str for v in payload.values()):
+                raise ValueError
+            evidence_id = payload.pop("evidence_id")
+            if ask and not (payload["question"].isprintable() and 1 <= len(payload["question"].strip()) <= 500):
+                raise ValueError
+            try:
+                current = json.loads(serialize(snapshot()))
+                if current["evidence_id"] != evidence_id:
+                    return self._send(409, "text/plain", b"Refresh evidence")
+                if ask:
+                    from quantedge.api.evidence import explain
+                    result = explain(current, **payload)
+                else:
+                    from quantedge.api.study import study
+                    result = study(current, **payload)
+                body = json.dumps(dict(evidence_id=evidence_id, result=result), allow_nan=False).encode()
+            except (ValueError, ArithmeticError):
+                return self._send(400, "text/plain", b"Unsupported analysis")
+            except Exception:
+                return self._send(503, "text/plain", b"Evidence unavailable")
             self._send(200, "application/json", body)
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)

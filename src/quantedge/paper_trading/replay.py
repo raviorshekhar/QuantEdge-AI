@@ -73,6 +73,14 @@ class PaperReplay:
                 raise JournalConflict("Divergent paper history")
             self._seen[batch.key] = batch.observation
 
+    def recovered_events(self) -> list[dict]:
+        """Read the validated recovery prefix only. Reject a subsequently advanced instance."""
+        batches = self._journal.initial_batches
+        if not self.matches_history(batches):
+            raise JournalConflict("Recover the current journal before reporting")
+        return [dict(at=b.observation["at"], type=e["type"], reason=e.get("reason"))
+                for b in batches[1:] for e in b.events]
+
     def matches_history(self, batches):
         """An old controller must not reset or display a different active journal."""
         return (len(batches) == 1 + len(self._seen)

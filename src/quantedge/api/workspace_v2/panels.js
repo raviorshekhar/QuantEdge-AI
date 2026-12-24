@@ -107,7 +107,8 @@
       'Signal generation disabled in this replay.' : 'No signal recorded.'));
     for (const s of rows) {
       node.append(box('qe-fields', ...[
-        ['Side', s.direction], ['Decision', s.status], ['Available IST', time(s.generated)],
+        ['Side', s.direction], ['Decision', s.status], ['Generated IST', time(s.generated)],
+        ['Available IST', time(d.report?.edge?.available)],
         ['Expires IST', time(s.expires)], ['Proposed entry', s.entry],
         ['Stop', s.stop], ['Target', s.target], ['Reason', s.reason]
       ].map(([key, val]) => pair(key, val))), hint('Signal ID · ' + amount(s.signal_id)));

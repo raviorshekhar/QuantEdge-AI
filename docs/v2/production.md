@@ -52,3 +52,7 @@ PYTHONPATH=src .venv/bin/python -B scripts/verify_workspace_v2.py
 A local 12-read sample measured median controller read plus serialization at 0.71 ms pending, 0.69 ms immediately after acceptance and 16.59 ms after all 385 demo bars. The last response was 134,727 bytes including the V1-compatible candle list. These measurements exclude rendering and transport. Profile longer sessions before increasing polling cadence or adding series.
 
 Phase 2 passed 73 targeted and 819 total tests. The documented CLI was checked with disposable demo and sample launches, access denial without a capability, 0600 launcher permissions and removal on exit. Chrome checks at 1440×1000 and emulated 390×844 verified navigation, control names, collapse, desktop resizing, ORB toggle, timeframes, keyboard crosshair, zoom, acceptance and rejection, mark withdrawal, expiry, reset, playback, research summary, journal inspection and synthetic Parquet recovery. A separate browser fixture exercised all five displayed depth rows and their removal on staleness without changing replay inputs. No external page requests or script errors were observed. Independent review identified a background-read collision with actions. Controls now lock during reads and writes. Final review found no remaining blocking issue. These checks do not certify full accessibility compliance, physical devices or live feed readiness.
+
+## Phases 3–5 · first offline slice
+
+See the [analysis milestone](parallel-milestone.md) for the implemented subset and remaining gates.

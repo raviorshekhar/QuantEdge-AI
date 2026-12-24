@@ -1,8 +1,10 @@
 """Versioned offline workspace projection. Never load additional bars or request quotes."""
 
 from datetime import datetime
+from hashlib import sha256
 import json
 
+from quantedge.api.reports import report
 from quantedge.api.dashboard import _pick, _serialize
 from quantedge.market_data.models import MarketCandle
 from quantedge.strategies.orb.opening_range import IST, calculate_opening_range
@@ -96,4 +98,6 @@ def serialize(data: dict) -> bytes:
         result["bid"] = result["ask"] = None
     if not fresh or not result["position"] or not (result["valuation"] or {}).get("fresh"):
         result["valuation"] = None
+    result["report"] = report(result, bars, at, data.get("closed_risk"))
+    result["evidence_id"] = sha256(json.dumps(result, sort_keys=True, allow_nan=False).encode()).hexdigest()
     return json.dumps(result, allow_nan=False, separators=(",", ":")).encode()

@@ -9,6 +9,10 @@
   <script defer src="/chart.js"></script>
   <script defer src="/panels.js"></script>
   <script defer src="/replay.js"></script>
+  <link rel="stylesheet" href="/lab.css">
+  <link rel="stylesheet" href="/reports.css">
+  <script defer src="/lab.js"></script>
+  <script defer src="/reports.js"></script>
   <script defer src="/shell.js"></script>
 </head>
 <body>
@@ -68,17 +72,23 @@
         <h2>QuantEdge Flow</h2><p>No relationship dataset is attached. Observing a single contract cannot establish sector relationships or capital flows.</p>
       </section>
       <section id="markets" class="page card inset" hidden>
-        <h2>Coverage</h2><p id="coverage"></p><p>Market breadth, sector rotation and regime data are unavailable for this session.</p>
+        <h2>Coverage</h2><p id="coverage"></p><p>A single instrument cannot establish market breadth or sector rotation.</p><div id="regime"></div>
       </section>
       <section id="lab" class="page card inset" hidden>
         <h2>ORB research comparison</h2><p>Research-only replay uses an optimistic next-open model. Manual decisions are accounted for separately.</p>
-        <div id="study"></div>
+        <div id="study"></div><div id="experiment"></div>
       </section>
-      <section id="edge" class="page card inset" hidden><h2>Session events</h2><div id="events"></div></section>
-      <section id="journal" class="page" hidden><div id="trades"></div></section>
+      <section id="edge" class="page card inset" hidden><div id="analytics"></div><details class="timeline"><summary>Event timeline · IST</summary><div id="events"></div></details></section>
+      <section id="journal" class="page" hidden><div id="journal-report"></div><div id="trades"></div></section>
       <section id="copilot" class="page card inset" hidden>
-        <h2>Evidence available for review</h2><p>No language model is connected. Review these source records directly.</p>
-        <div id="sources"></div>
+        <h2>Session Copilot</h2><p>Local evidence lookup · No LLM or external service. Answers are limited to supported questions about the current snapshot.</p>
+        <div id="suggestions"></div>
+        <form id="ask-form"><label for="ask-question">Ask about this replay</label>
+          <div class="strip"><input id="ask-question" placeholder="What happened to the signal?" required maxlength="500" autocomplete="off">
+          <button id="ask-send">Ask</button><button type="button" id="clear-chat">Clear</button></div>
+        </form>
+        <div id="answers" role="log" aria-label="Answers"></div>
+        <p>Conversation stays in this tab and clears when the evidence changes. Never enter credentials.</p>
       </section>
     </div>
     <footer>Local data only · No live orders or broker connection</footer>
