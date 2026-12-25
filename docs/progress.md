@@ -277,3 +277,9 @@ Open the private launcher printed locally. Keep its URL private. Advance the pen
 - **Phase 5 — AI research & explanation.** Browser answers use the Python evidence tool. A separate [local Phi-3 run](local-copilot.md) selected the pinned expiry passage for the synthetic expiry fixture. No external model was used.
 
 **Next checkpoint.** Refresh dated masters, account eligibility, trading window, runtime and clock, then obtain separate approval for one five-minute read-only observation with an exact digest. Review request dispatch, independent history recovery, D5 and fresh trades each minute, and cutoff evidence before considering a longer test. Execution remains blocked on quote timestamp provenance, dated fees and margins, financial policies and separate authorization. No live signals, account access or orders in this milestone.
+
+## 2026-12-25 · Synthetic QuantEdge Flow
+
+The [Flow demo and data requirements](v2/flow.md) cover four fictional sectors, nine aliases, an independent synthetic benchmark, daily direction, momentum, relative returns, sector breadth and correlation. Flow is isolated from trading snapshots and private market observation. A genuine basket requires separately approved source rights and dated input validation.
+
+Baseline 1,055 passed. All 33 new focused tests and 1,088 total tests passed. Chrome checked desktop and mobile navigation, keyboard selection, motion and reduced motion, sector, direction and alias drill-down, horizon changes, isolation from historical replay and unchanged demo state. A standalone HTML export was also exercised offline. No market data was requested.

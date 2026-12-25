@@ -165,6 +165,59 @@ def shell(page, server, width, height):
         page.check()
 
 
+def flow(page, demo, suffix):
+    """The relationship view may filter its fixture but must never advance replay."""
+    before = demo.read()
+    page.click("#nav button[data-page=flow]")
+    chart = "document.querySelector('#flow-chart svg')"
+    rows = "document.querySelectorAll('#flow-rows tr').length"
+    details = "document.querySelector('#flow-details').innerText"
+    ready = f"{chart}?.querySelector('animateMotion') && {rows} === 9"
+    page.wait(f"{ready} && {details}.includes('5 sessions')")
+    assert page.js("/synthetic/i.test(document.querySelector('#flow').innerText)")
+    assert page.js("document.querySelectorAll('#flow-chart [data-key^=\"sector:\"]').length === 4")
+    page.wait(f"!{chart}.animationsPaused()")
+    assert page.js("document.querySelector('#flow-chart [data-key=\"member:BNK 01\"]').textContent.includes('+2.78%')")
+    page.capture("flow" + suffix)
+    page.click("#flow-details button:last-child")
+    page.wait(f"{rows} === 2 && {details}.includes('Down')")
+    assert page.js("document.querySelectorAll('#flow-rows .flow-Down').length===2")
+    page.click("#flow-reset")
+    table = "document.querySelector('#flow-rows').innerText"
+    initial = page.js(table)
+    page.fill("#flow-window", "10")
+    page.wait(f"{ready} && {details}.includes('10 sessions')")
+    assert page.js(table) != initial, "Changing the horizon must change the relationship metrics"
+    page.fill("#flow-window", "5")
+    page.wait(f"{ready} && {details}.includes('5 sessions')")
+    assert page.js(table) == initial
+    page.click("#flow-motion")
+    page.wait(f"{chart}.animationsPaused()")
+    page.click("#flow-chart [data-key='sector:Banking']")
+    page.wait(f"{rows} === 3 && {details}.includes('Banking')")
+    assert page.js(f"{chart}.animationsPaused()")
+
+    member = """document.querySelector("#flow-chart [data-key='member:BNK 01']")"""
+    assert page.js(f"{member}.tabIndex === 0 && {member}.getAttribute('role') === 'button'")
+    page.js(f"{member}.focus()")
+    page.wait(f"{chart}.querySelector('[role=tooltip]')?.textContent.includes('BNK 01')")
+    for event in ("keyDown", "keyUp"):
+        page.command("Input.dispatchKeyEvent", type=event, key="Enter", code="Enter")
+    page.wait(f"{rows} === 1 && {details}.includes('BNK 01')")
+    assert page.js(f"{member}.getAttribute('aria-pressed') === 'true'")
+    page.click("#flow-reset")
+    page.wait(f"{rows} === 9")
+    page.click("#flow-motion")
+    page.wait(f"!{chart}.animationsPaused()")
+    page.command("Emulation.setEmulatedMedia",
+                 features=[dict(name="prefers-reduced-motion", value="reduce")])
+    page.wait(f"{chart}.animationsPaused()")
+    page.check()
+    page.click("#nav button[data-page=terminal]")
+    page.command("Emulation.setEmulatedMedia", features=[])
+    assert demo.read() == before, "Flow must leave the replay clock and journal unchanged"
+
+
 def analysis_views(page, suffix):
     for name, value in (("buy", "200"), ("sell", "200"), ("slippage", "1")):
         page.fill("#lab-" + name, value)
@@ -326,6 +379,11 @@ def terminal(page, demo, suffix):
 
 def historical(page, history):
     assert not page.js("document.querySelector('#accept')?.getClientRects().length")
+    page.click("#nav button[data-page=flow]")
+    page.wait("!document.querySelector('#flow').hidden")
+    assert not page.js("document.querySelector('#flow-chart svg, #flow-rows tr')")
+    page.check()
+    page.click("#nav button[data-page=terminal]")
     assert len(history.read()["candles"]) == 1
     page.click("#chart [aria-label='5 minutes']")
     assert page.js("document.querySelector('#chart').textContent.includes('No completed 5m')")
@@ -361,8 +419,11 @@ def main():
         with TemporaryDirectory() as folder:
             demo = Demo(Path(folder))
             with workspace(demo, Path(folder)) as (page, server):
+                page.command("Emulation.setEmulatedMedia",
+                             features=[dict(name="prefers-reduced-motion", value="no-preference")])
                 shell(page, server, width, height)
                 if not args.shell_only:
+                    flow(page, demo, suffix)
                     terminal(page, demo, suffix)
                 print(f"{width}×{height} synthetic workspace checks passed", flush=True)
     if not args.shell_only:

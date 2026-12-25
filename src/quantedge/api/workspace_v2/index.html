@@ -13,6 +13,9 @@
   <link rel="stylesheet" href="/reports.css">
   <script defer src="/lab.js"></script>
   <script defer src="/reports.js"></script>
+  <link rel="stylesheet" href="/flow.css">
+  <script defer src="/flow_chart.js"></script>
+  <script defer src="/flow.js"></script>
   <script defer src="/shell.js"></script>
 </head>
 <body>
@@ -81,8 +84,37 @@
           </aside>
         </div>
       </section>
-      <section id="flow" class="page card inset" hidden>
-        <h2>QuantEdge Flow</h2><p>No relationship dataset is attached. Observing a single contract cannot establish sector relationships or capital flows.</p>
+      <section id="flow" class="page" hidden>
+        <p id="flow-status" role="status">A single instrument cannot establish sector relationships.</p>
+        <div id="flow-demo" hidden>
+          <div class="strip flow-tools">
+            <span class="flow-badge">SYNTHETIC · DAILY CLOSES</span>
+            <label>Compare <select id="flow-window"><option value="5">5 sessions</option><option value="10">10 sessions</option></select></label>
+            <button id="flow-motion" type="button">Pause motion</button>
+            <button id="flow-reset" type="button">Clear selection</button>
+          </div>
+          <div class="flow-grid">
+            <div class="card">
+              <div id="flow-chart"></div>
+              <p class="flow-key">Ribbon width at the hub counts eligible members. Colour identifies sector. Particles are decorative. These are price relationships, not capital flows.</p>
+            </div>
+            <aside class="card inset">
+              <div id="flow-details" aria-live="polite"></div>
+              <h2>Sector breadth</h2>
+              <p>Above previous close / eligible</p>
+              <div id="flow-sectors"></div>
+              <p id="flow-origin"></p>
+            </aside>
+          </div>
+          <section class="card inset flow-table">
+            <h2>Relationship explorer</h2>
+            <p>Direction compares the last two closes. Momentum is the window return. Relative strength subtracts DEMO’s return in percentage points. Correlation compares daily returns with DEMO using Pearson’s r. Short samples are descriptive only.</p>
+            <table aria-label="Synthetic relationships">
+              <thead><tr><th>Alias</th><th>Sector</th><th>Direction</th><th>Momentum</th><th>Relative</th><th>Correlation</th></tr></thead>
+              <tbody id="flow-rows"></tbody>
+            </table>
+          </section>
+        </div>
       </section>
       <section id="markets" class="page card inset" hidden>
         <h2>Coverage</h2><p id="coverage"></p><p>A single instrument cannot establish market breadth or sector rotation.</p><div id="regime"></div>

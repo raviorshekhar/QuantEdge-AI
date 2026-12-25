@@ -119,6 +119,15 @@ def make_server(snapshot: Callable[[], dict], port: int, *, demo=None, private=F
         def do_GET(self):
             if not self._same_origin():
                 return self._send(403, "text/plain", b"Forbidden")
+            if v2 and self.path == "/flow":
+                from quantedge.api.demo import Demo
+                if not isinstance(demo, Demo):
+                    return self._send(404, "text/plain", b"Not found")
+                if not self._authorized():
+                    return self._send(403, "text/plain", b"Forbidden")
+                from quantedge.api.flow import synthetic_flow
+                body = json.dumps(synthetic_flow(), allow_nan=False).encode()
+                return self._send(200, "application/json", body)
             if self.path == "/snapshot":
                 if capability is not None and not self._authorized():
                     return self._send(403, "text/plain", b"Forbidden")

@@ -41,6 +41,19 @@ function navigate(id) {
   $('title').textContent = pages[page][0];
   document.title = pages[page][0] + ' · QuantEdge AI';
   $('instrument').hidden = page !== 'terminal';
+  flowView();
+}
+function flowView(){
+  const active=page==='flow';
+  $('clock').hidden=active;
+  $('source').textContent=active && snapshot?.mode==='demo'?
+    'Independent fictional basket · Separate from intraday replay':snapshot?.source??'Connecting…';
+  window.showFlow(active,snapshot?.mode,async signal=>{
+    const response=await fetch('/flow',{headers:{Authorization:'Bearer '+capability},
+      credentials:'omit',redirect:'error',cache:'no-store',signal});
+    if(!response.ok)throw Error('Flow unavailable');
+    return response.json();
+  });
 }
 function button(label, action) {
   const node = document.createElement('button');
@@ -138,6 +151,7 @@ function render(d) {
   renderLab(d, query);
   controls.render(d);
   renderReports(d, query, navigate);
+  flowView();
 }
 async function query(route, payload) {
   if (!snapshot || !['ask','study'].includes(route)) throw Error('Unavailable');
@@ -175,6 +189,7 @@ async function request(action=null) {
     return true;
   } catch (error) {
     snapshot=null;
+    flowView();
     $('content').hidden=true;
     $('error').hidden=false;
     $('error').querySelector('span').textContent=error.message==='403'?'Access denied. Reopen your private launcher.':

@@ -1,0 +1,40 @@
+.flow-tools{margin-bottom:14px}
+.flow-badge{font-size:11px;font-weight:650;color:#ffd18a;letter-spacing:.08em;margin-right:auto}
+.flow-tools label{font-size:13px;color:var(--dim)}
+.flow-tools select{color:white;margin-left:6px}
+.flow-grid{display:grid;grid-template-columns:minmax(0,1fr) 275px;gap:14px}
+#flow-chart{height:490px;background:radial-gradient(ellipse at left,#151d34,transparent 80%)}
+#flow-chart svg{display:block}
+#flow-chart [role=button]{cursor:pointer}
+#flow-chart [role=button]:focus-visible{outline:2px solid white}
+.flow-key{padding:12px 16px;border-top:1px solid var(--line);font-size:12px}
+#flow-details{padding-bottom:18px;border-bottom:1px solid var(--line);margin-bottom:18px}
+#flow-details h2{font-size:22px;letter-spacing:-.5px;margin:7px 0}
+#flow-details p:first-child{color:var(--a);letter-spacing:.07em;font-size:12px}
+#flow-details .strip{margin-top:12px;gap:6px;font-size:13px}
+#flow-details button{padding:7px 9px}
+#flow button[aria-pressed=true]{border-color:var(--a);color:var(--a)}
+#flow-sectors button{position:relative;display:flex;width:100%;justify-content:space-between;align-items:center;margin:11px 0;padding:13px 10px;overflow:hidden}
+#flow-sectors strong{font-weight:500;color:#c8d5e5}
+#flow-sectors span{position:absolute;bottom:0;left:0;height:3px;background:var(--a)}
+#flow-origin{font-size:12px;overflow-wrap:anywhere}
+.flow-table{margin-top:14px}
+.flow-table table{width:100%;text-align:right;border-collapse:collapse;margin-top:12px;font-size:13px}
+.flow-table :is(th,td){padding:8px;border-top:1px solid var(--line)}
+.flow-table th{color:var(--dim);font-weight:500}
+.flow-table tr>:nth-child(-n+2){text-align:left}
+.flow-table button{color:#e6eeff}
+.flow-Up{color:var(--g)}.flow-Down{color:var(--r)}
+@media(max-width:1120px){
+ .flow-grid{grid-template-columns:1fr}
+ #flow-sectors{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+}
+@media(max-width:680px){
+ .flow-table thead{position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
+ .flow-table :is(table,tbody,tr,th){display:block}
+ .flow-table td{display:flex;justify-content:space-between;border:0;padding:4px}
+ .flow-table td:before{content:attr(data-label);color:var(--dim)}
+ .flow-table tr{padding-bottom:10px}
+ #flow-sectors{display:block}
+ .flow-tools label{width:100%}
+}

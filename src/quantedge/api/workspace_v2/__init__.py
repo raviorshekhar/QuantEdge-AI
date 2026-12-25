@@ -8,6 +8,9 @@ def assets():
     manifest = {
         "/": ("text/html", "index.html"),
         "/panels.css": ("text/css", "panels.css"),
+        "/flow_chart.js": ("text/javascript", "flow_chart.js"),
+        "/flow.js": ("text/javascript", "flow.js"),
+        "/flow.css": ("text/css", "flow.css"),
         "/chart.js": ("text/javascript", "chart.js"),
         "/panels.js": ("text/javascript", "panels.js"),
         "/replay.js": ("text/javascript", "replay.js"),
