@@ -78,6 +78,39 @@ def describe(bars: list[MarketCandle], as_of: datetime) -> dict:
     return dict(result, label=label, evidence=evidence, explanation=explanation)
 
 
+def confirmation_factors(bars: list[MarketCandle], generated: datetime,
+                         available: datetime, direction: str) -> dict:
+    """Frozen confirmation evidence shared by the replay ledger and research runs.
+
+    Distances are price points signed toward the proposed side. The same close
+    drives both comparisons, so do not combine these into a confidence score.
+    """
+    if direction not in ("LONG", "SHORT"):
+        raise ValueError("Invalid proposal side")
+    if available.utcoffset() is None or generated.utcoffset() is None or available < generated:
+        raise ValueError("Invalid proposal time")
+    context = describe(bars, generated)
+    reason = context["reason"]
+    if generated.second or generated.microsecond:
+        reason = "OFF_GRID_CONFIRMATION"
+    elif available != generated:
+        reason = "DELAYED_RECEIPT"
+    factors = []
+    if reason is None:
+        evidence = context["evidence"]
+        with localcontext(Context(prec=34)):
+            close = Decimal(evidence["last_close"])
+            for reference in ("first_open", "vwap"):
+                delta = close - Decimal(evidence[reference])
+                points = delta if direction == "LONG" else -delta
+                relation = "ALIGNED" if points > 0 else "OPPOSED" if points < 0 else "NEUTRAL"
+                factors.append(dict(reference=reference, relation=relation, points=str(points),
+                                    points_display=format(points, ".4f")))
+    return dict(context, review_version="confirmation-factors/1", direction=direction,
+                available=available.astimezone(IST).isoformat(), factors=factors,
+                abstention=reason, score_status="INSUFFICIENT_EVIDENCE" if reason else "UNCALIBRATED")
+
+
 @dataclass(frozen=True, slots=True)
 class Fold:
     train: tuple[date, ...]

@@ -70,3 +70,18 @@ def test_rejects_invalid_stress_inputs(closed, field, value):
     args[field] = value
     with pytest.raises(ValueError):
         study(closed, **args)
+
+
+def test_lab_and_edge_share_frozen_confirmation_without_using_manual_outcomes(closed):
+    edge = closed["report"]["edge"]
+    altered = deepcopy(closed)
+    altered["report"]["edge"]["context"]["factors"] = []
+    comparison = study(altered, buy="99999", sell="3", slippage="1")
+    assert comparison["manifest"]["signal_id"] == edge["signal_id"]
+    assert comparison["context"] == edge["context"]
+    assert comparison["context"]["coverage"] == 16
+    assert comparison["scenario"]["trades"] == 0
+    changes = comparison["changes"]
+    for field in ("net", "gross", "charges", "drawdown"):
+        assert Decimal(changes[field]) == Decimal(comparison["scenario"][field]) - Decimal(comparison["baseline"][field])
+    assert Decimal(changes["net"]) == Decimal(changes["gross"]) - Decimal(changes["charges"])

@@ -43,3 +43,44 @@ def test_folds_exclude_embargo_tail_and_reordered_dates():
     for invalid in (days[::-1], days + days, days[:4]):
         with pytest.raises(ValueError):
             walk_forward(invalid, initial_train=2, embargo=1, test_size=2)
+
+
+@pytest.mark.parametrize("side", ["LONG", "SHORT"])
+def test_directional_factors_cut_off_future_and_preserve_decimal_context(side):
+    from decimal import Decimal, localcontext
+    from quantedge.analytics.intelligence import confirmation_factors
+    bars = [_bar(i) for i in range(20)]
+    at = bars[15].close_time
+    review = confirmation_factors(bars[:16], at, at, side)
+    assert review["coverage"] == 16 and review["score"] is None
+    assert review["abstention"] is None and review["score_status"] == "UNCALIBRATED"
+    assert review["factors"][0]["relation"] == ("ALIGNED" if side == "LONG" else "OPPOSED")
+    assert Decimal(review["factors"][0]["points"]) == (20 if side == "LONG" else -20)
+    with localcontext() as ctx:
+        ctx.prec = 5
+        assert confirmation_factors(bars, at, at, side) == review
+
+
+def test_confirmation_abstains_on_missing_or_delayed_inputs():
+    from quantedge.analytics.intelligence import confirmation_factors
+    bars = [_bar(i) for i in range(3)]
+    at = bars[-1].close_time
+    for data, generated, available, code in (
+        (bars[:1] + bars[2:], at, at, "INVALID_GRID"),
+        (bars, at, at+timedelta(microseconds=1), "DELAYED_RECEIPT"),
+        (bars, at+timedelta(seconds=1), at+timedelta(seconds=1), "OFF_GRID_CONFIRMATION"),
+    ):
+        result = confirmation_factors(data, generated, available, "LONG")
+        assert result["score"] is None and result["score_status"] == "INSUFFICIENT_EVIDENCE"
+        assert not result["factors"] and result["abstention"] == code
+    with pytest.raises(ValueError):
+        confirmation_factors(bars, at, at, "INVALID")
+    with pytest.raises(ValueError):
+        confirmation_factors(bars, at, at-timedelta(seconds=1), "LONG")
+
+
+def test_equal_reference_is_neutral():
+    from quantedge.analytics.intelligence import confirmation_factors
+    bar = _bar(0)
+    result = confirmation_factors([bar], bar.close_time, bar.close_time, "SHORT")
+    assert all(f["relation"] == "NEUTRAL" for f in result["factors"])

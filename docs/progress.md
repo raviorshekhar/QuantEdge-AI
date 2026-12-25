@@ -243,3 +243,13 @@ identified a serialization error and evidence handling issues in the draft.
 Corrected and retested. 66 focused and 802 total tests passed along with
 three isolated synthetic probes. No authenticated market connection during
 the investigation. A new supervised plan and approval are required.
+
+## 2026-12-25 · Blueprint v1.8 offline checkpoint
+
+- Phase 1 — Market data foundation. Both archived 24 December masters matched NSE_FO|58875, expiry 29 December, 65 units and ₹0.10. The [supervised rehearsal](observation-reliability.md) passed its positive and negative fixtures. Next trading date requires fresh evidence.
+- Phase 2 — Quant foundation. Run `PYTHONPATH=src .venv/bin/python -B scripts/rehearse_orb_shadow.py`. Delayed confirmation cannot extend expiry or authorize an entry.
+- Phase 3 — Scoring & opportunity intelligence. Edge and Lab share versioned directional distances, evidence coverage and abstention reasons. No calibration, optimization or score weights.
+- Phase 4 — Guidance product & paper simulation. See the [mode isolation plan](v2/production.md). The local V3 protobuf Quote has price and quantity fields only. Real market fills remain blocked. Public [Upstox charges](https://upstox.com/brokerage-charges/?exchange=NSE&expiry=0&optionType=C&product=0&segment=Equities&side=1) reconfirmed the published futures examples in [section B](approval-packet.md). No account-specific tariff, known-at margin, budget or execution-age policy was inferred.
+- Phase 5 — AI research & explanation. [Local Phi-3 retrieval](local-copilot.md) ran on three synthetic questions with read-only Python facts and pinned citations. The dashboard uses its existing deterministic tool.
+
+124 focused and 1,024 total tests passed. Desktop and mobile Chrome observation and replay checks passed. A separate simulated five-minute supervisor loop used 300 local snapshots and recovered one omission. No live connection, financial activation or extension was authorized by these checks.

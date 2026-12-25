@@ -72,3 +72,37 @@ def verify_contract(plan: dict, day: date) -> InstrumentProviderMapping:
     except (TypeError, AttributeError, ValueError, OSError, EOFError, KeyError, ArithmeticError,
             zlib.error, RecursionError):
         raise ValueError("Cannot verify dated NIFTY futures contract evidence") from None
+
+
+def verify_nse_row(contract: dict) -> None:
+    """Extra V2 check of the attested NSE FO master against the verified provider terms."""
+    import csv
+    from datetime import datetime, timedelta
+
+    try:
+        raw = _master(contract, "nse")
+        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
+        names = reader.fieldnames
+        if not names or len(set(names)) != len(names):
+            raise ValueError
+        token = contract["key"].split("|")[1]
+        row, = (r for r in reader if r["FinInstrmId"] == token)
+        numeric = ("MinLot", "NewBrdLotQty", "XpryDt", "MtrtyDt", "BidIntrvl")
+        if not all(re.fullmatch("[0-9]+", row[k]) for k in numeric):
+            raise ValueError
+        # The NSE epoch is local midnight. Compare calendar dates, never infer
+        # trading cutoffs from the encoded time of day or from the symbol name.
+        expiry = (datetime(1980, 1, 1) + timedelta(seconds=int(row["XpryDt"]))).date()
+        with localcontext() as ctx:
+            ctx.prec = 32
+            tick_paise = Decimal(contract["tick_rupees"]) * 100
+        if (None in row or None in row.values() or row["FinInstrmNm"] != "FUTIDX"
+                or row["TckrSymb"] != "NIFTY" or row["OptnTp"] != "XX"
+                or row["DelFlg"] != "N" or row["ElgbltyNrmlMkt"] != "1"
+                or row["XpryDt"] != row["MtrtyDt"] or expiry.isoformat() != contract["expiry"]
+                or int(row["MinLot"]) != contract["lot"] or int(row["NewBrdLotQty"]) != contract["lot"]
+                or int(row["BidIntrvl"]) != tick_paise):
+            raise ValueError
+    except (KeyError, ValueError, TypeError, ArithmeticError, OSError, EOFError,
+            IndexError, csv.Error, zlib.error):
+        raise ValueError("NSE futures row does not confirm contract terms") from None

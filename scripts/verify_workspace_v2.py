@@ -172,11 +172,19 @@ def analysis_views(page, suffix):
     drawdown = page.js("document.querySelector('#lab-result svg').outerHTML")
     page.click("#lab-equity")
     assert drawdown != page.js("document.querySelector('#lab-result svg').outerHTML")
+    assert page.js("document.querySelector('#lab-change').textContent.includes('Net INR -395')")
+    page.click("#lab-result .confirmation summary")
+    factors = page.js("document.querySelector('#lab-result .confirmation').textContent")
+    assert "16 minutes" in factors and "UNCALIBRATED" in factors and "ALIGNED" in factors
+    assert page.js("document.querySelector('#lab-result .confirmation').open")
     page.capture("study" + suffix)
 
     page.click("#nav button[data-page=edge]")
     page.wait("document.querySelectorAll('#forwards tr:has(td)').length === 4")
     assert page.js("document.querySelector('#excursions').innerText.includes('MFE')")
+    page.click("#analytics .confirmation summary")
+    assert page.js("document.querySelector('#analytics .confirmation').open")
+    assert page.js("document.querySelector('#analytics .confirmation').textContent") == factors
     page.capture("edge" + suffix)
 
     page.click("#nav button[data-page=markets]")

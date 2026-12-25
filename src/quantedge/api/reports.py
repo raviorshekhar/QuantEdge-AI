@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
 
-from quantedge.analytics.intelligence import describe
+from quantedge.analytics.intelligence import confirmation_factors, describe
 from quantedge.risk.calculations import _exact_context
 from quantedge.strategies.orb.research import IST, MINUTE, STRATEGY, VERSION
 
@@ -118,5 +118,5 @@ def report(view, bars, at, risk):
             rejection_reasons={reason or "UNSPECIFIED": 1} if status == "REJECTED" else {},
             withheld=None if on_time else "Delayed or missing proposal receipt",
             forward=rows, measured=sum(r["points"] is not None for r in rows),
-            context=describe(bars, generated) if available else None)
+            context=confirmation_factors(bars, generated, available, signal["direction"]) if available else None)
     return result

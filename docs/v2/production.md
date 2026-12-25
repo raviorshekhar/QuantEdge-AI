@@ -56,3 +56,15 @@ Phase 2 passed 73 targeted and 819 total tests. The documented CLI was checked w
 ## Phases 3–5 · first offline slice
 
 See the [analysis milestone](parallel-milestone.md) for the implemented subset and remaining gates.
+
+## Blueprint v1.8 Phase 4 · unified session plan
+
+Use a single workspace entry point with an explicit mode and a fresh local capability per session. A future mode chooser may request a new process, never upgrade the current server. End the active session, dispose its chart, in-flight requests, capability and client cache, then open the independently authorized launcher. Share presentation components and typed display fields only. V1 remains available. Today the two launchers are separate and the paper route stays absent.
+
+| Mode | Permitted source and actions | Boundary |
+|---|---|---|
+| Offline Replay | Existing private V2 replay, research analytics and simulated fixture decisions | One local state lease, no provider or account connections |
+| Live Observation | Approved, supervised, time-limited V2 trial with REST-verified chart and indicative depth | GET-only observation server, no replay controls, LLM, mutations or paper state |
+| Paper Trading | Future independently authorized session with fresh post-acceptance book evidence, approved economics and journal recovery | Locked. No shared capability, observation-to-paper promotion or broker path |
+
+Before shipping a common launcher, test that an old capability fails in the next mode, switching clears visible data, a failed switch stays disconnected, and paper controls cannot be mounted through URL changes or a replay action. See [five-minute gates](../observation-reliability.md).

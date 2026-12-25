@@ -86,6 +86,26 @@
       tile('Coverage',r.coverage,'Completed minutes')),
       note(r.version+' · '+r.factor_version+' · '+r.score_status+' · No calibrated score or trade recommendation.'));
   }
+  window.confirmationPanel=context=>{
+    const panel=node('details',null,'timeline confirmation');
+    const summary=node('summary','Confirmation evidence');
+    panel.append(summary);
+    if(!context){
+      panel.append(note('No verified proposal receipt.'));
+      return panel;
+    }
+    summary.append(' · '+context.direction+' · '+context.coverage+' minutes · '+context.score_status);
+    panel.append(note(labelTime(context.as_of)+' IST · '+context.label+' · '+context.review_version));
+    if(context.abstention){
+      panel.append(note('Directional evidence withheld · '+context.abstention));
+      return panel;
+    }
+    const labels={first_open:'vs first open · pts',vwap:'vs VWAP · pts'};
+    panel.append(group(...context.factors.map(f=>tile(labels[f.reference],f.points_display,f.relation))),
+      note('Price points signed toward the proposed side, rounded to four decimal places. Both factors share the same close. No combined score or forecast.'),
+      note('Confirmation close · '+context.evidence.last_close+' · '+context.version+' · '+context.factor_version));
+    return panel;
+  };
   function edge(d) {
     const host=get('analytics'),r=d.report,e=r.edge;
     if(!e){host.replaceChildren(note(r.unavailable?'Signal evidence unavailable.':'No verified signal for this session.'));return}
@@ -95,6 +115,7 @@
       note('Acceptance and terminal status can overlap. Missed counts explicit missed opens only. Ignored requires an explicit event.'),
       group(tile('Available IST',labelTime(e.available)),tile('Decision',e.decision),
         tile('Decision latency · microseconds',e.latency_us),tile('Reason',e.reason||'—')));
+    host.append(window.confirmationPanel(e.context));
     if(Object.keys(e.rejection_reasons).length)host.append(heading('Rejection reasons'),
       group(...Object.entries(e.rejection_reasons).map(([k,v])=>tile(k,v))));
     const x=r.excursions, section=node('div');

@@ -1,15 +1,16 @@
 """Session-local ORB sensitivity using the closed synthetic replay only."""
 
-from decimal import localcontext
+from decimal import Decimal, localcontext
 from hashlib import sha256
 import json
 import re
 
+from quantedge.analytics.intelligence import confirmation_factors
 from quantedge.api.demo import COUNT, END, ID, START, _bar, _fixture_config
 from quantedge.backtesting import BacktestConfig
 from quantedge.backtesting.orb_research import replay_orb
 from quantedge.risk.calculations import _exact_context
-from quantedge.strategies.orb.research import IST, STRATEGY, VERSION
+from quantedge.strategies.orb.research import IST, STRATEGY, VERSION, first_breakout
 
 
 def _encode(value):
@@ -54,8 +55,10 @@ def _scenario(base, buy, sell, slippage):
     return BacktestConfig.model_validate_json(_encode(config))
 
 
-def _run(config, bars):
+def _run(config, bars, signal_id):
     result = replay_orb(config, bars)
+    if [event.signal_id for event in result.terminal_events] != [signal_id]:
+        raise ValueError("Experiment and confirmation evidence disagree")
     period, = config.economics.costs.periods
     fees = {rule.side.lower(): str(rule.value) for rule in period.rules}
     # This experiment is intentionally restricted to the single-entry fixture.
@@ -91,4 +94,21 @@ def study(snapshot: dict, *, buy: str, sell: str, slippage: str) -> dict:
         manifest = dict(version="synthetic-sensitivity/1", mode="demo", source_sha256=digest,
                         instrument_id=ID, strategy=f"{STRATEGY}/{VERSION}", revision=snapshot["revision"],
                         session_date=START.astimezone(IST).date().isoformat(), as_of=END.isoformat())
-        return dict(manifest=manifest, baseline=_run(base, bars), scenario=_run(scenario, bars))
+        session, = base.sessions
+        signal = first_breakout(bars, instrument_id=ID, start=session.start,
+                                entry_cutoff=session.entry_cutoff, as_of=session.entry_cutoff)
+        if signal is None:
+            raise ValueError("Missing synthetic confirmation")
+        # Recompute on the trusted fixture. Manual acceptance and journal outcomes
+        # are neither inputs nor labels for the independent research comparison.
+        context = confirmation_factors(bars, signal.generated_at, signal.generated_at,
+                                       signal.direction.value)
+        manifest.update(signal_id=signal.signal_id, context_sha256=_digest(context))
+        baseline = _run(base, bars, signal.signal_id)
+        trial = _run(scenario, bars, signal.signal_id)
+        changes = {key: str(Decimal(trial[key]) - Decimal(baseline[key]))
+                   for key in ("net", "gross", "charges", "drawdown")}
+        if Decimal(changes["gross"]) - Decimal(changes["charges"]) != Decimal(changes["net"]):
+            raise ValueError("Unreconciled research comparison")
+        return dict(manifest=manifest, baseline=baseline, scenario=trial,
+                    context=context, changes=changes)

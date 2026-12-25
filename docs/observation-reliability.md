@@ -53,3 +53,13 @@ The reusable `quantedge.api.observation_guard.inspect_snapshot` now validates th
 A local test measured a 35.007-second reverse lookup of the literal loopback address. This could exceed the private launcher startup limit before a feed starts. The server now binds 127.0.0.1 directly and publishes the actual bound port without hostname resolution. This is independent of the two historical REST gaps. The authentication, capability, origin, content policy and private launcher restrictions are unchanged.
 
 Final follow-up verification passed 17 supervisor and loopback tests and 962 complete tests. Local V2 server creation took 0.0722 seconds in one measured run. Synthetic desktop and mobile Chrome observation passed again.
+
+## Five-minute gate · 25 December 2026
+
+Run `PYTHONPATH=src .venv/bin/python -B scripts/rehearse_supervised.py` from the repository root. This drives a synthetic clock through 300 D5 updates using the worker, serializer and supervisor. The four scenarios cover uninterrupted verification, a recovered omission, rolling omissions and an unresolved final candle. No provider requests are made.
+
+For the next private supervisor use `FiveMinuteReview(plan, mapping)` from `quantedge.api.observation_trial`. Call sample for every private snapshot. Stop on failure. Record finish with the observed shutdown time and independent cutoff result. A five-minute candidate requires five sequential scheduled checks, independent resolution of all missing minutes, observed fresh trade evidence in each minute, valid D5 and a timely shutdown. Review actual coverage duration and the recorder separately. A passing result only qualifies for review. Synthetic sessions never qualify for a longer run.
+
+V2 plan loading additionally joins the hashed NSE FO file to the exact exchange token and checks unique identity, index future, normal eligibility, expiry, lots and tick against the previously verified provider terms. The [NSE FO master specification](https://nsearchives.nseindia.com/web/sites/default/files/inline-files/NSE_MasterData_Technical_Specifications.pdf#page=13) describes the 1980 expiry epoch. Calendar date only is compared. Human confirmation of the effective master date, provenance, current eligible contract, multiplier and session schedule remains required. The archived December 24 match cannot authorize another date.
+
+The previous private launcher is retired. A new template has been rehearsed locally using synthetic snapshots, a simulated clock and a stubbed browser launch. Bind it only after dated evidence, build, settings, clock, approved digest and window are confirmed. A subsequent 60-minute trial requires a separate plan, a duration-specific review and independent approval.

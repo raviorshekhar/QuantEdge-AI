@@ -97,7 +97,13 @@
     for (const [key,value] of Object.entries(entries)) {
       manifest.append(node('p',key.replaceAll('_',' ')+' · '+value));
     }
-    return [plot(result),table,manifest];
+    const experiment = node('section');
+    const changes = result.changes;
+    experiment.append(table,node('p','Scenario minus baseline · Net INR '+changes.net+
+      ' · Gross INR '+changes.gross+' · Costs INR '+changes.charges+
+      ' · Drawdown change '+changes.drawdown+' percentage points','lab-change'),
+      window.confirmationPanel(result.context));
+    return [plot(result),experiment,manifest];
   }
   window.renderLab = (d, query) => {
     const root = document.getElementById('experiment');

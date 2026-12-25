@@ -18,7 +18,7 @@ from quantedge.api.monitor import serve_local
 from quantedge.api.observation import ObservationDesk
 from quantedge.api.reconciliation import Outcome, private_recorder
 from quantedge.market_data.observation import Observation, Observer
-from quantedge.market_data.observation_contract import verify_contract
+from quantedge.market_data.observation_contract import verify_contract, verify_nse_row
 from quantedge.market_data.providers.network import (
     HistoryWindowElapsed, InvalidIntradayPayload, build_transport, fetch_intraday,
 )
@@ -90,6 +90,8 @@ def load_plan(path):
     json.loads(raw, object_pairs_hook=_unique)
     plan = Plan.model_validate_json(raw)
     mapping = verify_contract(plan.contract, plan.session_start.date())
+    if plan.observation_v2:
+        verify_nse_row(plan.contract)
     return plan, mapping, sha256(raw).hexdigest()
 
 
