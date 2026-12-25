@@ -48,7 +48,7 @@ class Passage:
 
 
 INDEX = (
-    Passage("expiry", ("signal", "risk"), POLICY, 16, 21),
+    Passage("expiry", ("signal", "risk", "expiry"), POLICY, 16, 21),
     Passage("quotes", ("price", "signal", "slippage"), POLICY, 22, 30),
     Passage("valuation", ("net", "risk", "price"), POLICY, 39, 42),
     Passage("accounting", ("net", "study"), ACCOUNTING, 44, 49),
@@ -58,6 +58,7 @@ INDEX = (
     Passage("sensitivity", ("study", "slippage"), LAB, 10, 10),
 )
 INTENTS = {
+    "expiry": "Which policy anchors signal expiry to the original confirmation?",
     "net": "Which passage explains realized net P&L in the synthetic replay?",
     "risk": "Can stops guarantee a maximum loss?",
     "signal": "Can a late signal reset expiry?",
@@ -111,14 +112,15 @@ def grounded(snapshot, question, generate):
                         sha256=REVIEWED[passage.file])
         return dict(fact, related_policy=text,
                     citations=[*fact["citations"], citation], evidence_id=snapshot["evidence_id"])
-    except (OSError, HTTPException, SubprocessError, RuntimeError, ValueError, KeyError, TypeError):
+    except (OSError, HTTPException, SubprocessError, RuntimeError, ValueError, KeyError,
+            TypeError, OverflowError):
         return abstain
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("question", nargs="?", default="What is my net P&L?")
-    parser.add_argument("--fixture", choices=("initial", "open", "closed"), default="initial")
+    parser.add_argument("--fixture", choices=("initial", "open", "closed", "expired"), default="initial")
     args = parser.parse_args(argv)
     from quantedge.api.demo import Demo
     from quantedge.api.display_v2 import serialize
@@ -129,7 +131,8 @@ def main(argv=None):
 
     with TemporaryDirectory(prefix="qe-synthetic-") as root:
         demo = Demo(Path(root))
-        actions = {"initial": (), "open": ("TICK", "ACCEPT"), "closed": ("TICK", "ACCEPT", "FINISH")}
+        actions = {"initial": (), "open": ("TICK", "ACCEPT"), "closed": ("TICK", "ACCEPT", "FINISH"),
+                   "expired": ("STEP",)}
         for action in actions[args.fixture]:
             demo.apply(action, demo.revision, demo.run.signal.signal_id)
         snapshot = json.loads(serialize(demo.read()))

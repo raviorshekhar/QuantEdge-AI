@@ -253,3 +253,27 @@ the investigation. A new supervised plan and approval are required.
 - Phase 5 — AI research & explanation. [Local Phi-3 retrieval](local-copilot.md) ran on three synthetic questions with read-only Python facts and pinned citations. The dashboard uses its existing deterministic tool.
 
 124 focused and 1,024 total tests passed. Desktop and mobile Chrome observation and replay checks passed. A separate simulated five-minute supervisor loop used 300 local snapshots and recovered one omission. No live connection, financial activation or extension was authorized by these checks.
+
+## 2026-12-25 · Decision replay and observation timing
+
+**Offline acceptance passed. Live observation requires a new plan.** Baseline 7051943 passed 1,024 tests. The integrated build passed 73 focused and 1,055 total tests. Chrome exercised the synthetic workflow at 1440×1000 and 390×844, checked accessible button names and layout, and passed a separate synthetic historical-prefix replay. See the [desktop](verification/v2/decision-review.png) and [mobile](verification/v2/decision-review-mobile.png) captures.
+
+### Try the completed workflow
+
+From the repository root with the existing private Python 3.12 environment, start a disposable demo.
+
+```sh
+PYTHONPATH=src .venv/bin/python -m quantedge.api.monitor --v2 --demo --state "$(mktemp -d)"
+```
+
+Open the private launcher printed locally. Keep its URL private. Advance the pending demo by one minute without accepting. In Edge Report select **Replay this decision**. Inspect the 16 completed minutes, range, proposed levels and confirmation evidence. Choose **What followed** to return to the outcomes. At the exact expiry snapshot, ask **Why was this missed?** in Copilot. Reset the synthetic session, accept, then Finish to inspect the closed trade in Journal or compare hypothetical costs in Strategy Lab. Stop with Ctrl+C. Use the [persistent state instructions](v2/production.md) to resume between launches.
+
+### Blueprint v1.8 results and gates
+
+- **Phase 1 — Market data foundation.** The five-minute supervisor checks the configured earliest check time, validates OHLCV and stops on revisions to verified minutes. Equivalent Decimal display scales compare equal. It records local check and first-seen lags by minute, which cannot establish provider publication time. Four 300-sample synthetic runs covered no omissions, one recovered omission, rolling recovery and an unresolved final gap. The last correctly failed.
+- **Phase 2 — Quant foundation.** Synthetic verification at +2 s left 58 s. At +62 s the proposal was expired on arrival. Missing recovery yielded no signal. No extension or trade was inferred.
+- **Phase 3 — Scoring & opportunity intelligence.** The chart reuses confirmation evidence. No weights, optimization or performance claims were added.
+- **Phase 4 — Guidance product & paper simulation.** V2 decision/1 is limited to the current verified single-proposal demo. Terminal, Edge, a matching closed Journal trade, matching Lab comparison and supported Copilot answer open a read-only chart. The view reconstructs the prefix immediately before a choice or at proposal for unanswered signals. Its digest distinguishes runs and survives restart. The full session response still contains later outcomes for retrospective use. The projection is a display boundary, never a strategy input or a separate access-control boundary.
+- **Phase 5 — AI research & explanation.** Browser answers use the Python evidence tool. A separate [local Phi-3 run](local-copilot.md) selected the pinned expiry passage for the synthetic expiry fixture. No external model was used.
+
+**Next checkpoint.** Refresh dated masters, account eligibility, trading window, runtime and clock, then obtain separate approval for one five-minute read-only observation with an exact digest. Review request dispatch, independent history recovery, D5 and fresh trades each minute, and cutoff evidence before considering a longer test. Execution remains blocked on quote timestamp provenance, dated fees and margins, financial policies and separate authorization. No live signals, account access or orders in this milestone.

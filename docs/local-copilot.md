@@ -6,7 +6,10 @@ Run from the repository root on the reviewed macOS host. Keep API tokens, privat
 PYTHONPATH=src .venv/bin/python -B -m quantedge.api.local_copilot --fixture closed 'What is my net P&L?'
 PYTHONPATH=src .venv/bin/python -B -m quantedge.api.local_copilot --fixture open 'What is my position risk?'
 PYTHONPATH=src .venv/bin/python -B -m quantedge.api.local_copilot 'Explain opening range'
+PYTHONPATH=src .venv/bin/python -B -m quantedge.api.local_copilot --fixture expired 'Why was this missed?'
 ```
+
+The last command advances one disposable demo to the original expiry. Python checks the signal, Edge Report and exact proposal and expiry events at that instant. It gives the signal ID, evidence digest, IST times and supporting fields. In this example no acceptance, rejection or fill was recorded. The model may select the pinned expiry passage or abstain. This question abstains on other dispositions and later snapshots. It cannot attribute a user's intent or explain a live outage.
 
 Each CLI invocation creates a disposable synthetic replay. Python verifies the V2 evidence digest and uses the existing read-only evidence tool. A topic index retrieves reviewed excerpts from four pinned project documents. Only a canonical question, those passages and a restricted ID schema reach the model. Python returns the deterministic answer and a separate exact related passage with line numbers and document hash. Unsupported questions, unavailable sources, changed checksums, model failures and invalid selections abstain. The model can select context that is relevant to the topic but less specific than the question. No trading decisions depend on its output. The V2 dashboard retains its existing deterministic answers.
 

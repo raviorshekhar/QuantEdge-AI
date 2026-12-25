@@ -114,9 +114,11 @@ class Browser:
         assert buttons and all(n.get("name", {}).get("value", "").strip() for n in buttons)
         assert not self.errors, self.errors
 
-    def capture(self, name):
+    def capture(self, name, *, viewport=False):
         self.command("Input.dispatchMouseEvent", type="mouseMoved", x=0, y=0)
         height = self.js("scrollTo(0,0);document.documentElement.scrollHeight")
+        if viewport:
+            height = self.js("innerHeight")
         time.sleep(.2)
         self.check()
         clip = dict(x=0, y=0, width=self.js("innerWidth"), height=height, scale=1)
@@ -178,6 +180,10 @@ def analysis_views(page, suffix):
     assert "16 minutes" in factors and "UNCALIBRATED" in factors and "ALIGNED" in factors
     assert page.js("document.querySelector('#lab-result .confirmation').open")
     page.capture("study" + suffix)
+    page.click("#lab-result .review-open")
+    page.wait("document.querySelector('#review[open] #review-chart svg rect')")
+    page.click("#review-close")
+    page.wait("!document.querySelector('#review').open")
 
     page.click("#nav button[data-page=edge]")
     page.wait("document.querySelectorAll('#forwards tr:has(td)').length === 4")
@@ -200,6 +206,27 @@ def analysis_views(page, suffix):
     page.wait("document.querySelectorAll('#answers article').length === 2 && "
               "document.querySelector('#answers').innerText.includes('No supported evidence')")
     page.capture("copilot" + suffix)
+
+
+def verify_decision(page, demo, origin, suffix, *, expired=False):
+    before = demo.read()
+    page.click(origin+" .review-open")
+    page.wait("document.querySelector('#review[open] #review-chart svg rect')")
+    assert page.js("document.querySelector('#review-summary').innerText.includes('16 completed minutes')")
+    assert page.js("document.querySelector('#review').scrollWidth <= document.querySelector('#review').clientWidth")
+    assert page.js("!document.querySelector('#review').innerText.match(/EXPIRED|FILLED|Net |REJECTED/)")
+    page.click("#review-chart [aria-label='Zoom in']")
+    page.click("#review-chart [aria-label='Reset view']")
+    if expired:
+        assert page.js("document.querySelector('#review-title').innerText==='At proposal'")
+        page.click("#review-edge")
+        page.wait("!document.querySelector('#edge').hidden && !document.querySelector('#review').open")
+    else:
+        page.js("document.querySelector('#review').scrollTop=0")
+        page.capture("decision-review"+suffix, viewport=True)
+        page.click("#review-journal")
+        page.wait("!document.querySelector('#journal').hidden && !document.querySelector('#review').open")
+    assert demo.read() == before
 
 
 def terminal(page, demo, suffix):
@@ -268,6 +295,7 @@ def terminal(page, demo, suffix):
     page.click("#trades details summary")
     assert page.js("document.querySelector('#trades details').open")
     page.capture("journal" + suffix)
+    verify_decision(page, demo, "#journal-report", suffix)
     page.click("#nav button[data-page=terminal]")
     page.click("#reset")
     page.click("#reset")
@@ -279,11 +307,20 @@ def terminal(page, demo, suffix):
     page.click("#reject")
     page.wait("document.querySelector('#signals').textContent.includes('REJECTED')")
     assert demo.read()["signals"][0]["status"] == "REJECTED"
+    page.click("#signals .review-open")
+    page.wait("document.querySelector('#review[open] #review-chart svg rect')")
+    page.click("#review-close")
     page.click("#reset")
     page.click("#reset")
     page.click("#step")
     page.wait("document.querySelector('#signals').textContent.includes('EXPIRED')")
     assert not page.js("document.querySelector('#accept').getClientRects().length")
+    page.click("#nav button[data-page=edge]")
+    verify_decision(page, demo, "#analytics", suffix, expired=True)
+    page.click("#nav button[data-page=copilot]")
+    page.click("#suggestions button:first-child")
+    page.wait("document.querySelector('#answers').innerText.includes('No simulated fill occurred')")
+    verify_decision(page, demo, "#answers", suffix, expired=True)
     page.check()
 
 

@@ -109,7 +109,7 @@
     const root = document.getElementById('experiment');
     const ready = d?.mode === 'demo' && d.health?.status === 'SESSION CLOSED' &&
       d.backtest && d.recovery !== 'Recovery required';
-    const key = ready ? JSON.stringify([d.mode,d.revision,d.now,d.recovery,d.backtest]) : null;
+    const key = ready ? d.evidence_id : null;
     if (key && key === snapshotKey && root.childElementCount) return;
     snapshotKey = key;
     root.replaceChildren();
@@ -158,6 +158,8 @@
         if (generation !== request || !form.isConnected) return;
         if (response.manifest.revision !== d.revision) throw Error('revision');
         result.replaceChildren(...comparison(response));
+        if(d.review && response.manifest.signal_id===d.review.signals[0].signal_id)
+          result.append(window.reviewButton(d.review));
         status.textContent = response.manifest.strategy+' · '+response.manifest.session_date+' · Synthetic session only';
       } catch {
         if (generation === request) status.textContent = 'Comparison unavailable. Check inputs and refresh the completed session.';

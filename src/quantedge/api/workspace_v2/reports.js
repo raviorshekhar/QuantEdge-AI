@@ -28,6 +28,39 @@
     n.type='button';n.onclick=action;
     return n;
   };
+  // The modal gets only a server-projected prefix. Its chart has no replay writer.
+  const dialog=get('review');
+  let reviewChart;
+  function clearReview(){
+    reviewChart?.destroy();
+    reviewChart=null;
+    get('review-summary').replaceChildren();
+    get('review-context').replaceChildren();
+  }
+  dialog.onclose=clearReview;
+  get('review-close').onclick=()=>dialog.close();
+  function reviewButton(review){
+    const open=btn('Replay this decision',()=>{
+      const signal=review.signals[0];
+      get('review-title').textContent=review.anchor==='BEFORE_CHOICE'?'Before your choice':'At proposal';
+      get('review-summary').replaceChildren(
+        note('Synthetic · Read only · '+review.strategy+' · '+review.series['1m'][0].instrument_id),
+        group(tile('Replay time · IST',labelTime(review.now),review.series['1m'].length+' completed minutes'),
+          tile(signal.direction+' · Entry',signal.entry,'Proposed'),
+          tile('Stop / target',signal.stop+' / '+signal.target,'Planned levels'),
+          tile('Time left',review.remaining_seconds+'s','Expires '+labelTime(signal.expires)+' IST')));
+      get('review-context').replaceChildren(window.confirmationPanel(review.context),
+        note('Signal '+signal.signal_id+' · Proposal #'+review.proposal_sequence+
+             ' · Snapshot '+review.snapshot_id.slice(0,12)+' · Later outcomes hidden.'));
+      dialog.showModal();
+      dialog.scrollTop=0;
+      reviewChart=createChart(get('review-chart'));
+      reviewChart.update(review);
+    });
+    open.className='review-open';
+    return open;
+  }
+  window.reviewButton=reviewButton;
   function journal(d) {
     const r=d.report, t=d.trades[0], j=r.journal;
     const host=get('journal-report');
@@ -63,6 +96,7 @@
       const history=node('details',null,'timeline');
       history.append(node('summary','Trade lifecycle · IST'));
       for(const e of d.events)history.append(node('p',[labelTime(e.at),e.type,e.reason].filter(Boolean).join(' · ')));
+      if(d.review)detail.append(reviewButton(d.review));
       detail.append(history);
     }
     for(const [key,name,value,values] of options){
@@ -115,6 +149,7 @@
       note('Acceptance and terminal status can overlap. Missed counts explicit missed opens only. Ignored requires an explicit event.'),
       group(tile('Available IST',labelTime(e.available)),tile('Decision',e.decision),
         tile('Decision latency · microseconds',e.latency_us),tile('Reason',e.reason||'—')));
+    if(d.review)host.append(reviewButton(d.review));
     host.append(window.confirmationPanel(e.context));
     if(Object.keys(e.rejection_reasons).length)host.append(heading('Rejection reasons'),
       group(...Object.entries(e.rejection_reasons).map(([k,v])=>tile(k,v))));
@@ -143,7 +178,10 @@
     clear();
     if(!d)return;
     get('clear-chat').onclick=clear;
-    get('suggestions').replaceChildren(...['What happened to the signal?','What is my net P&L?','Explain slippage','What is my position risk?'].map(q=>
+    const prompts=['What happened to the signal?','What is my net P&L?','Explain slippage','What is my position risk?'];
+    if(d.review && d.signals[0].status==='EXPIRED' && d.now===d.signals[0].expires)
+      prompts.unshift('Why was this missed?');
+    get('suggestions').replaceChildren(...prompts.map(q=>
       btn(q,()=>{field.value=q;form.requestSubmit()})));
     form.onsubmit=async ev=>{
       ev.preventDefault();
@@ -157,6 +195,8 @@
         const response=await query('ask',{question});
         if(ticket!==generation)return;
         card.append(node('p',response.answer));
+        if(d.review && response.signal_id===d.signals[0].signal_id)
+          card.append(reviewButton(d.review));
         for(const ref of response.citations){
           const source=btn(ref.label+' ↗',()=>navigate(ref.page));
           card.append(source,node('small',ref.fields.join(' · ')));
@@ -169,8 +209,18 @@
     };
   }
   window.renderReports=(d,query,navigate)=>{
+    if(dialog.open)dialog.close();
+    for(const id of ['edge','journal']){
+      get('review-'+id).onclick=()=>{
+        dialog.close();
+        navigate(id);
+        get(id==='edge'?'analytics':'journal-report').scrollIntoView({block:'start'});
+      };
+    }
     conversation(d,query,navigate);
     if(!d)return;
+    get('signals').querySelector('.review-open')?.remove();
+    if(d.review)get('signals').append(reviewButton(d.review));
     journal(d);edge(d);regime(d);
   };
 })();

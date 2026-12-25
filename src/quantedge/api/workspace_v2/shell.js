@@ -136,8 +136,8 @@ function render(d) {
     time.format(new Date(e.at))+' IST', [e.type,e.reason].filter(Boolean).join(' · ')
   ]):[['Signal timeline','No events supplied']]);
   renderLab(d, query);
-  renderReports(d, query, navigate);
   controls.render(d);
+  renderReports(d, query, navigate);
 }
 async function query(route, payload) {
   if (!snapshot || !['ask','study'].includes(route)) throw Error('Unavailable');

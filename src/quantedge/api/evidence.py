@@ -16,6 +16,7 @@ class Topic:
 
 
 TOPICS = (
+    Topic("expiry", "edge", "Decision at expiry", ("why was this missed",)),
     Topic("risk", "terminal", "Position & risk", ("risk", "position risk", "open risk")),
     Topic("net", "journal", "Closed trade ledger", ("net p&l", "net pnl", "net profit", "net profit and loss")),
     Topic("signal", "edge", "Signal lifecycle", ("signal", "latest signal", "signal status")),
@@ -59,7 +60,47 @@ def _known(at, clock):
         raise ValueError
 
 
+def _expired_decision(snapshot):
+    """Explain one synthetic proposal at its deadline, without later outcomes."""
+    from quantedge.api.demo import ID
+
+    from quantedge.strategies.orb.research import IST, MINUTE, STRATEGY, VERSION
+    from uuid import UUID
+
+    if snapshot["mode"] != "demo" or snapshot["demo"] is not True or snapshot.get("historical"):
+        raise ValueError
+    signal, = snapshot["signals"]
+    report = snapshot["report"]
+    edge = report["edge"]
+    generated, expires = signal["generated"], signal["expires"]
+    start, end = datetime.fromisoformat(generated), datetime.fromisoformat(expires)
+    if (report["instrument"] != ID or report["strategy"] != f"{STRATEGY}/{VERSION}"
+            or start.utcoffset() is None or end.utcoffset() is None or end - start != MINUTE
+            or expires != snapshot["now"] or edge["available"] != generated
+            or type(signal["signal_id"]) is not str or str(UUID(signal["signal_id"])) != edge["signal_id"]
+            or edge["decision"] is not None or edge["latency_us"] is not None
+            or signal["status"] != "EXPIRED" or signal["reason"] != "EXPIRY"
+            or any(edge[k] != signal[k] for k in ("signal_id", "status", "reason", "direction"))
+            or report["signal_count"] != 1 or report["closed"] != 0 or snapshot["remaining"] != 0
+            or snapshot["position"] is not None or snapshot["trades"] != []
+            or snapshot["events"] != [
+                dict(at=generated, type="PROPOSED", reason=None),
+                dict(at=expires, type="EXPIRED", reason="EXPIRY"),
+            ]):
+        raise ValueError
+    fields = [
+        "signals[0].signal_id", "signals[0].generated", "signals[0].expires",
+        "signals[0].status", "signals[0].reason", "report.edge.available",
+        "report.edge.decision", "events", "now", "position", "trades",
+    ]
+    return (f"The synthetic proposal was available at {start.astimezone(IST):%H:%M:%S} IST. "
+            f"It expired at {end.astimezone(IST):%H:%M:%S} IST without a recorded "
+            "acceptance or rejection. No simulated fill occurred."), fields
+
+
 def _read(d, key):
+    if key == "expiry":
+        return _expired_decision(d)
     if key == "slippage":
         return ("Slippage is the difference between a reference price and a fill. "
                 "When reflected in the fill price it should not be deducted again.",
@@ -138,5 +179,7 @@ def explain(snapshot: dict, question: str) -> dict:
         answer, fields = _read(snapshot, key)
     except (KeyError, IndexError, ValueError, TypeError, ArithmeticError):
         return unknown
-    return dict(status="answered", answer=answer, revision=revision,
+    extra = (dict(signal_id=snapshot["signals"][0]["signal_id"], as_of=snapshot["now"])
+             if key == "expiry" else {})
+    return dict(status="answered", answer=answer, revision=revision, **extra,
                 citations=[dict(label=topic.label, page=topic.page, fields=fields)])

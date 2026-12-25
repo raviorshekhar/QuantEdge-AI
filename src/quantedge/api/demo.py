@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
+from hashlib import sha256
 from pathlib import Path
 from threading import RLock
 from uuid import UUID, uuid4
@@ -16,6 +17,7 @@ from quantedge.market_data.depth import Depth
 from quantedge.market_data.models import MarketCandle
 from quantedge.paper_trading.journal import Journal, JournalConflict
 from quantedge.paper_trading.manual import ManualReplay
+from quantedge.paper_trading.replay import dump
 from quantedge.risk.models import RiskGeometry
 from quantedge.risk.sizing import MarginRequirement, SizingPolicy
 
@@ -191,8 +193,30 @@ class Demo:
             fresh = bool(book and book.exchange_at and run.at - book.exchange_at < run.max_age and not run.unresolved)
             remaining = (max(0, (run.signal.expires_at - run.at) // SECOND)
                          if run.signal and run.status in ("PENDING", "ACCEPTED") else 0)
+            batches = self._verified_batches()[1:]
+            # Bind the chart prefix to the original proposal. A later observation,
+            # even at the same clock instant, must never expand that prefix.
+            if run.signal and run.status != "PENDING":
+                proposals = [(i, event) for i, batch in enumerate(batches, 1)
+                             for event in batch.events if event["type"] == "PROPOSED"]
+                if len(proposals) != 1 or proposals[0][1]["signal"] != dump(run.signal):
+                    raise JournalConflict("Inconsistent proposal history")
+                seq = proposals[0][0]
+                prefix = batches[:seq]
+                if all(b.observation["kind"] == "bar" for b in prefix) and all(
+                    b.observation["bar"] == data["candles"][i]
+                    and datetime.fromisoformat(b.observation["at"]) == run.bars[i].close_time
+                    for i, b in enumerate(prefix)
+                ):
+                    choices = [b.observation["at"] for b in batches[seq:]
+                               if b.observation["kind"] == "decision"]
+                    if len(choices) > 1:
+                        raise JournalConflict("Ambiguous decision")
+                    data["choice_at"] = choices[0] if choices else None
+                    data["proposal_sequence"] = seq
+                    data["run_id"] = sha256(self.path.stem.encode()).hexdigest()
             events = [dict(at=b.observation["at"], type=e["type"], reason=e.get("reason"))
-                      for b in self._verified_batches()[1:] for e in b.events]
+                      for b in batches for e in b.events]
             data.update(source="Synthetic demo · simulated clock", demo=True, total=COUNT,
                         revision=self.revision, now=run.at, remaining=remaining,
                         recovery=self.recovery, events=events, valuation=run.valuation(run.at),

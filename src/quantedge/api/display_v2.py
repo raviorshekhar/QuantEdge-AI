@@ -60,6 +60,35 @@ def _aggregate(bars: list[MarketCandle], minutes: int) -> list[dict]:
     return result
 
 
+def _decision_review(data, view, bars):
+    """Read-only synthetic prefix immediately before a choice, or at proposal if unanswered."""
+    seq = data.get("proposal_sequence")
+    edge = view["report"]["edge"]
+    if not seq or not edge or edge["withheld"] or not view["opening_range"]:
+        return None
+    prefix = bars[:seq]
+    signal, = view["signals"]
+    received = datetime.fromisoformat(edge["available"])
+    expires = datetime.fromisoformat(signal["expires"])
+    choice = data.get("choice_at")
+    at = datetime.fromisoformat(choice) if choice else received
+    if (len(prefix) != seq or prefix[-1].close_time != received
+            or not received <= at < expires
+            or datetime.fromisoformat(view["opening_range"]["end"]) > received
+            or (len(bars) > seq and bars[seq].close_time <= at)):
+        return None
+    # Positive allowlist only. No final status, trades, current book, account or action revision.
+    review = dict(version="decision/1", schema_version=2, mode="demo", run_id=data["run_id"],
+                  proposal_sequence=seq, strategy=view["report"]["strategy"],
+                  anchor="BEFORE_CHOICE" if choice else "PROPOSAL",
+                  now=at.isoformat(), remaining_seconds=(expires - at).total_seconds(),
+                  opening_range=view["opening_range"], context=edge["context"],
+                  signals=[dict(signal, status="PENDING", reason="")],
+                  series={f"{n}m": _aggregate(prefix, n) for n in (1, 5, 15)})
+    review["snapshot_id"] = sha256(json.dumps(review, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    return review
+
+
 def serialize(data: dict) -> bytes:
     """Extend the V1 allowlist without serializing private replay objects."""
     mode = _mode(data)
@@ -99,5 +128,7 @@ def serialize(data: dict) -> bytes:
     if not fresh or not result["position"] or not (result["valuation"] or {}).get("fresh"):
         result["valuation"] = None
     result["report"] = report(result, bars, at, data.get("closed_risk"))
+    if mode == "demo":
+        result["review"] = _decision_review(data, result, bars)
     result["evidence_id"] = sha256(json.dumps(result, sort_keys=True, allow_nan=False).encode()).hexdigest()
     return json.dumps(result, allow_nan=False, separators=(",", ":")).encode()

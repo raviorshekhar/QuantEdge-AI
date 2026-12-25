@@ -1,7 +1,7 @@
 """Single-writer research annotations on the synthetic observation fixture only."""
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from quantedge.api.demo import END, ID, START
@@ -24,6 +24,21 @@ class Annotation:
     event_at: datetime
     state: str
     reason: str
+    checked_at: datetime
+
+    def arrival_timing(self) -> dict:
+        """Timing at first visibility, unchanged by later lifecycle events.
+
+        checked_at belongs to the complete prefix used to issue this annotation.
+        It is a local reconciliation timestamp, never a provider publication time.
+        """
+        return dict(
+            verification_lag_us=(self.checked_at - self.generated_at) // timedelta.resolution,
+            visibility_lag_us=(self.first_seen_at - self.generated_at) // timedelta.resolution,
+            remaining_at_visibility_us=max(
+                0, (self.expires_at - self.first_seen_at) // timedelta.resolution),
+            expired_on_arrival=self.first_seen_at >= self.expires_at,
+        )
 
 
 class SyntheticOrbShadow:
@@ -89,7 +104,7 @@ class SyntheticOrbShadow:
                 signal.signal_id, signal.direction.value, signal.suggested_entry,
                 signal.suggested_stop_loss, signal.suggested_target, signal.generated_at,
                 signal.expires_at, now, now, "EXPIRED" if expired else "OBSERVED",
-                "EXPIRED_ON_ARRIVAL" if expired else "VERIFIED_CLOSE"),)
+                "EXPIRED_ON_ARRIVAL" if expired else "VERIFIED_CLOSE", checked_at=checked),)
         event = self.events[-1]
         if signal.signal_id != event.signal_id:
             raise ValueError("First breakout changed within the synthetic session")

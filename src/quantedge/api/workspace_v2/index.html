@@ -30,6 +30,19 @@
     <div class="headline"><div><h1 id="title">Terminal</h1><p id="source">Connecting to the local session…</p></div>
       <div id="instrument"><small id="priceLabel">Last reported</small><strong id="price"></strong><span id="contract"></span></div>
     </div>
+    <dialog id="review" aria-labelledby="review-title">
+      <div class="strip">
+        <h2 id="review-title">Decision replay</h2>
+        <button id="review-close" autofocus>Return</button>
+      </div>
+      <div id="review-summary"></div>
+      <div class="card" id="review-chart"></div>
+      <div id="review-context"></div>
+      <div class="strip">
+        <button id="review-edge">What followed · Edge Report</button>
+        <button id="review-journal">View simulated journal</button>
+      </div>
+    </dialog>
     <div id="content" hidden>
       <section id="terminal" class="page">
         <div id="health"></div>
